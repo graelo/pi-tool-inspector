@@ -214,7 +214,8 @@ export function withCodemodeResult(native: ToolRenderers, calls: CodemodeCalls, 
       if (attributes?.rows.length || attributes?.incomplete) {
         const syntax = syntaxColors(theme, view.theme, view.themeOverride);
         const baseDepth = context.toolCallId.split("/").length;
-        const lines = [syntax("toolTitle", theme.bold("Nested calls"))];
+        const mode = view.view;
+        const lines: Array<string | ((width: number) => string)> = [syntax("toolTitle", theme.bold("Nested calls"))];
         for (const call of attributes.rows) {
           const depth = Math.max(1, call.id.split("/").length - baseDepth);
           const padding = call.modelRef !== undefined ? 2 : depth * 2;
@@ -223,10 +224,13 @@ export function withCodemodeResult(native: ToolRenderers, calls: CodemodeCalls, 
           const cost = typeof call.cost === "number" ? ` · $${call.cost.toPrecision(3)}` : "";
           const title = `${syntax(tone, mark)} ${syntax("toolTitle", escapeControls(call.name))}${syntax("dim", duration + cost)}`;
           lines.push(indent(title, padding));
-          if (view.view === "formatted" && view.excludedTools.has(call.name)) {
+          if (mode === "formatted" && view.excludedTools.has(call.name)) {
             // Keep the status row without expanding arguments for excluded tools.
           } else if (call.args !== undefined) {
-            lines.push(indent(formatArguments(call.name, call.args, view.view, syntax), padding + 2));
+            const indentation = padding + 2;
+            const body = (width?: number) => indent(formatArguments(call.name, call.args, mode, syntax,
+              width === undefined ? undefined : { width, indent: indentation }), indentation);
+            lines.push(mode === "formatted" && call.name === "bash" ? body : body());
           } else if (call.modelRef !== undefined) {
             lines.push(indent(`model: ${escapeControls(call.modelRef)}`, padding + 2));
           } else if (call.preview) {
@@ -238,7 +242,8 @@ export function withCodemodeResult(native: ToolRenderers, calls: CodemodeCalls, 
           if (call.error) lines.push(indent(syntax("error", `Error preview: ${escapeControls(call.error)}`), padding + 2));
         }
         if (attributes.incomplete) lines.push(syntax("warning", "Pi's saved nested-call record is incomplete."));
-        panel.setBody(`\n${lines.join("\n")}`, 0);
+        if (lines.every((line) => typeof line === "string")) panel.setBody(`\n${lines.join("\n")}`, 0);
+        else panel.setBody((width) => `\n${lines.map((line) => typeof line === "string" ? line : line(width)).join("\n")}`, 0);
       }
       // Retain Pi's script output, artifact links and timing. Suppress only the
       // duplicate call list in a render-local copy of the result.

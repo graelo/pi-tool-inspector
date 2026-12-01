@@ -1,7 +1,7 @@
 import { inspect } from "node:util";
 import { getLanguageFromPath, type Theme } from "@earendil-works/pi-coding-agent";
 import { escapeControls, syntaxHighlight, type Colorize } from "./highlight.js";
-import { formatBashCommand } from "./shell-format.js";
+import { formatBashCommand, type ShellLayout } from "./shell-format.js";
 
 export type View = "formatted" | "plain";
 
@@ -37,22 +37,28 @@ function renderCodeField(tool: string, key: string, args: Record<string, unknown
   return undefined;
 }
 
-export function formatArguments(tool: string, args: unknown, view: View, syntax: Colorize): string {
+export function formatArguments(tool: string, args: unknown, view: View, syntax: Colorize, layout?: ShellLayout): string {
   const data = asRecord(args);
   if (args === undefined) return "";
   if (view === "plain") return escapeControls(serialize(args));
   if (!data || !Object.keys(data).length) return syntaxHighlight(serialize(args), "json", syntax);
-  return formatFields(tool, data, syntax);
+  return formatFields(tool, data, syntax, { layout });
 }
 
-function formatFields(tool: string, data: Record<string, unknown>, syntax: Colorize, omit?: string): string {
+function formatFields(
+  tool: string, data: Record<string, unknown>, syntax: Colorize,
+  { omit, layout }: { omit?: string; layout?: ShellLayout },
+): string {
   return Object.entries(data).filter(([key]) => key !== omit).map(([key, value]) => {
     // Quote unusual keys so empty names, newlines and embedded punctuation stay distinguishable.
     const label = syntax("syntaxVariable", escapeControls(/^[\w-]+$/.test(key) ? key : JSON.stringify(key)));
     const language = typeof value === "string" ? renderCodeField(tool, key, data) : undefined;
     if (language && typeof value === "string" && value !== "") {
-      const source = tool === "bash" && key === "command" ? formatBashCommand(value) : value;
-      return `${label}:\n${indent(syntaxHighlight(source, language, syntax), 2)}`;
+      const codeIndent = 2;
+      const source = tool === "bash" && key === "command"
+        ? formatBashCommand(value, layout && { width: layout.width, indent: layout.indent + codeIndent })
+        : value;
+      return `${label}:\n${indent(syntaxHighlight(source, language, syntax), codeIndent)}`;
     }
     const rendered = syntaxHighlight(serialize(value), "json", syntax);
     return rendered.includes("\n") ? `${label}:\n${indent(rendered, 2)}` : `${label}: ${rendered}`;
@@ -60,7 +66,7 @@ function formatFields(tool: string, data: Record<string, unknown>, syntax: Color
 }
 
 export function formatCall(
-  tool: string, args: unknown, view: View, theme: Theme, syntax: Colorize, partial = false,
+  tool: string, args: unknown, view: View, theme: Theme, syntax: Colorize, partial = false, width?: number,
 ): string {
   let title = syntax("toolTitle", theme.bold(escapeControls(tool)));
   const state = partial ? ` ${syntax("muted", "(arguments streaming)")}` : "";
@@ -72,9 +78,9 @@ export function formatCall(
     const escaped = escapeControls(path);
     const display = escaped !== path || /[\s"\\]/u.test(path) ? escapeControls(JSON.stringify(path)) : escaped;
     title += ` ${syntax("syntaxString", display)}`;
-    body = formatFields(tool, data, syntax, pathKey);
+    body = formatFields(tool, data, syntax, { omit: pathKey });
   } else {
-    body = formatArguments(tool, args, view, syntax);
+    body = formatArguments(tool, args, view, syntax, width === undefined ? undefined : { width, indent: 2 });
   }
   return body ? `${title}${state}\n${indent(body, 2)}` : `${title}${state}`;
 }

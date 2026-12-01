@@ -125,6 +125,27 @@ test("excluded nested tools keep their status but do not expand arguments", () =
   assert.match(output, /hidden marker/);
 });
 
+test("nested Bash continuations account for depth when the terminal resizes", () => {
+  const calls = new CodemodeCalls();
+  const word = "x".repeat(67);
+  start(calls, "cm", "codemode", {});
+  start(calls, "cm/1", "custom", {}, "cm");
+  start(calls, "cm/1/1", "bash", { command: `echo ${word} | cat` }, "cm/1");
+  const theme = { fg: (_token: string, value: string) => value, bold: (value: string) => value } as Theme;
+  const render = withCodemodeResult({ renderResult: () => new Text("native output", 0, 0) }, calls, new InspectorView()).renderResult!;
+  const ctx = {
+    toolCallId: "cm", state: {}, args: {}, argsComplete: true, cwd: process.cwd(),
+    expanded: false, outputPad: 1, isError: false, isPartial: false, showImages: false,
+    lastComponent: undefined, executionStarted: true, durationMs: undefined,
+    keyText: () => "", keyHint: () => "", invalidate() {},
+  };
+  const panel = render({ content: [], details: {} }, { expanded: false, isPartial: false }, theme, ctx);
+  const tail = (width: number, count: number) => panel.render(width).slice(-count).map((line) => line.trim());
+  assert.deepEqual(tail(100, 2), [`echo ${word} | cat`, "native output"]);
+  assert.deepEqual(tail(84, 3), [`echo ${word} \\`, "| cat", "native output"]);
+  assert.deepEqual(tail(80, 4), ["echo \\", `${word} \\`, "| cat", "native output"]);
+});
+
 test("delegates script output without mutating native details or exporting live cached arguments", () => {
   const calls = new CodemodeCalls();
   start(calls, "cm", "codemode", {});

@@ -35,13 +35,42 @@ export class InspectorView {
   }
 }
 
+type Body = string | ((contentWidth: number) => string);
+
+// Pi only exposes the real viewport width when it renders the component.
+class InspectorText extends Text {
+  private content?: (width: number) => string;
+  private contentWidth?: number;
+  private padding = 0;
+
+  update(body: Body, padding: number): void {
+    this.content = typeof body === "function" ? body : undefined;
+    this.contentWidth = undefined;
+    if (typeof body === "string") this.setText(body);
+    if (padding !== this.padding) this.setPaddingX(padding);
+    this.padding = padding;
+  }
+
+  override render(width: number): readonly string[] {
+    if (this.content) {
+      // Match Text's symmetric padding, including its narrow-width clamp.
+      const padding = Math.min(this.padding, Math.max(0, Math.floor((width - 1) / 2)));
+      const contentWidth = Math.max(1, width - 2 * padding);
+      if (contentWidth !== this.contentWidth) {
+        this.setText(this.content(contentWidth));
+        this.contentWidth = contentWidth;
+      }
+    }
+    return super.render(width);
+  }
+}
+
 // Keep the downstream slot's component separate: it may expect its own class
 // as `lastComponent` or mutate that component from the other render slot.
 export class InspectorComponent extends Container {
   native?: Component;
   refreshRow?: () => void;
-  body?: Text;
-  private padding?: number;
+  private body?: InspectorText;
 
   static from(previous: Component | undefined, view: InspectorView): InspectorComponent {
     if (previous instanceof InspectorComponent) return previous;
@@ -50,13 +79,9 @@ export class InspectorComponent extends Container {
     return component;
   }
 
-  setBody(text: string, padding: number): void {
-    if (!this.body) this.body = new Text(text, padding, 0);
-    else {
-      this.body.setText(text);
-      if (padding !== this.padding) this.body.setPaddingX(padding);
-    }
-    this.padding = padding;
+  setBody(body: Body, padding: number): void {
+    this.body ??= new InspectorText("", 0, 0);
+    this.body.update(body, padding);
     this.addChild(this.body);
   }
 }
@@ -84,7 +109,9 @@ export function withInspectorCall(tool: string, native: ToolRenderers | undefine
       const syntax = syntaxColors(theme, view.theme, view.themeOverride);
       // Pi does not mark the arguments complete when replaying a saved call.
       const argsStreaming = !context.argsComplete && context.isPartial && !context.executionStarted;
-      row.setBody(formatCall(tool, args, view.view, theme, syntax, argsStreaming),
+      const mode = view.view;
+      const body = (width?: number) => formatCall(tool, args, mode, theme, syntax, argsStreaming, width);
+      row.setBody(tool === "bash" && mode === "formatted" ? body : body(),
         native?.renderShell === "self" ? context.outputPad : 0);
       if (keepNative && row.native) row.addChild(row.native);
       return row;

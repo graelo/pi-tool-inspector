@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Format long simple Bash pipelines and semicolon-separated commands, including quoted variable names, with display-only continuations.
+
 ## [0.2.0] - 2026-12-01
 
 ### Added

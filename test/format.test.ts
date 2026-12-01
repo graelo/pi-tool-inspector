@@ -69,8 +69,8 @@ test("bash continuations avoid complex or ambiguous shell syntax", () => {
   const suffix = " x".repeat(45);
   const cases = [
     `printf '%s' "$(echo hello)" && echo${suffix}`,
-    `echo foo | grep foo && echo${suffix}`,
-    `echo foo; echo${suffix}`,
+    `echo foo || echo${suffix}`,
+    `echo foo |& grep foo${suffix}`,
     `echo foo # comment && echo${suffix}`,
     `echo foo\\ bar && echo${suffix}`,
     `cat <<'EOF'\nhello && world\nEOF\n${suffix}`,
@@ -138,6 +138,43 @@ test("long formatted lines fit a narrow terminal without ellipses", () => {
   assert.equal((lines.join("").match(/界/g) ?? []).length, 50);
   assert.match(lines.join(""), /END_MARKER/);
   assert.doesNotMatch(lines.join(""), /\.\.\.|…/);
+});
+
+test("Bash continuations stay attached to their text as the terminal resizes", () => {
+  const word = "x".repeat(71);
+  const args = Object.freeze({ command: `echo ${word} | cat` });
+  const view = new InspectorView();
+  view.theme = "solarized-light";
+  const render = withInspectorCall("bash", undefined, view).renderCall!;
+  const ctx = context();
+  const row = render(args, theme, ctx);
+  const lines = (width: number) => row.render(width).map((line) => stripTerminalSequences(line).trim());
+  assert.deepEqual(lines(100).slice(2), [`echo ${word} \\`, "| cat"]);
+  assert.deepEqual(lines(80).slice(2), ["echo \\", `${word} \\`, "| cat"]);
+  assert.deepEqual(lines(100).slice(2), [`echo ${word} \\`, "| cat"]);
+  view.view = "plain";
+  assert.equal(render(args, theme, { ...ctx, lastComponent: row }), row);
+  assert.deepEqual(JSON.parse(lines(140).slice(1).join("\n")), args);
+});
+
+test("Bash layout reserves renderer padding and measures wide characters in cells", () => {
+  const word = "界".repeat(33);
+  const args = { command: `echo ${word} | cat` };
+  const row = withInspectorCall("bash", { renderShell: "self" }, new InspectorView())
+    .renderCall!(args, theme, { ...context(), outputPad: 2 });
+  const raw = row.render(80);
+  assert.ok(raw.every((line) => visibleWidth(line) <= 80));
+  assert.deepEqual(raw.slice(2).map((line) => stripTerminalSequences(line).trim()), ["echo \\", `${word} \\`, "| cat"]);
+});
+
+test("soft wrapping of an indivisible Bash word never orphans a synthetic backslash", () => {
+  const render = withInspectorCall("bash", undefined, new InspectorView()).renderCall!;
+  // At this width, no continuation can follow this word on its last wrapped row.
+  const args = { command: `echo ${"x".repeat(80)} | cat` };
+  const lines = render(args, theme, context()).render(80).map((line) => stripTerminalSequences(line).trim());
+  assert.ok(lines.every((line) => !line.endsWith("\\")));
+  assert.equal((lines.join("").match(/x/g) ?? []).length, 80);
+  assert.match(lines.join(" "), /\| cat/);
 });
 
 test("settled replay rows don't claim their arguments are still streaming", () => {
