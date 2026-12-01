@@ -12,7 +12,7 @@ function assertPreserved(command: string): string {
 }
 
 test("formats semicolon-separated commands, pipelines, and quoted variables", () => {
-  const command = 'p="$HOME/.dotai/pi/agent/install/releases/1.7.0/node_modules/@earendil-works/pi-coding-agent"; rg -n --glob \'!*.map\' \'totalFromProvider|sumUsage|addUsage\' "$p/dist/extensions/codemode" | head -30; rg -n --glob \'!*.map\' \'executeTool:|parentToolCallId|nested tool depth\' "$p/dist/core/agent-session.js" "$p/dist/core/extensions" | head -30; npm view @earendil-works/pi-coding-agent@1.7.0 engines --json; ls -la "$HOME/.config/pi/agent/git/code.bosr.cc/bosr/pi-model-discovery"';
+  const command = 'p="$HOME/.dotai/pi/agent/install/releases/1.7.0/node_modules/@earendil-works/pi-coding-agent"; rg -n --glob \'!*.map\' \'totalFromProvider|sumUsage|addUsage\' "$p/dist/extensions/codemode" | head -30; rg -n --glob \'!*.map\' \'executeTool:|parentToolCallId|nested tool depth\' "$p/dist/core/agent-session.js" "$p/dist/core/extensions" | head -30; npm view @earendil-works/pi-coding-agent@1.7.0 engines --json; ls -la "$HOME/.config/pi/agent/git/github.com/graelo/pi-model-discovery"';
   const formatted = assertPreserved(command);
   assert.match(formatted, /; \\\n    rg/);
   assert.match(formatted, /\\\n  \| head/);

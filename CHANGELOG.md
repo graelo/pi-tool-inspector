@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
-- Format long simple Bash pipelines and semicolon-separated commands, including quoted variable names, with display-only continuations.
+## [0.3.0] - 2026-12-01
+
+### Added
+
+- Format long, simple Bash pipelines and semicolon-separated commands, including simple quoted variables. Display-only continuations adapt to terminal width in direct and nested calls. Compound commands, line-sensitive expansions such as `$LINENO`, and multiline input are left unchanged.
 
 ## [0.2.0] - 2026-12-01
 
