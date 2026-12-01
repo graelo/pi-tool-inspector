@@ -14,6 +14,8 @@ calls and leaves Pi's compact rendering in place where it's already readable.
 - **Native results:** existing tool result renderers stay in place, including
   diffs and images. Pi's edit diff is still visible in plain view.
 
+![Pi Tool Inspector showing a codemode script and its nested write call, with the file content highlighted as Python](docs/images/codemode.png)
+
 Requires Pi 1.7+ and Node.js 24+.
 
 ## Installation
