@@ -7,7 +7,9 @@ calls and leaves Pi's compact rendering in place where it's already readable.
   default, including inline read ranges. Other calls show their arguments in
   order: shell commands, codemode JavaScript, and write content are highlighted
   as source, and other values use highlighted JSON. `write` shows its path in
-  the header above the content. Long lines wrap without added ellipses.
+  the header above the content. Long simple Bash commands use display-only
+  line continuations; complex or multiline commands are left unchanged. Long
+  lines wrap without added ellipses. Plain mode shows the original arguments.
 - **Codemode:** the script and the calls it actually made are shown separately.
   Nested arguments and status are matched by call ID, including parallel
   calls. Pi still renders script output and its usual output controls.

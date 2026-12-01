@@ -1,6 +1,7 @@
 import { inspect } from "node:util";
 import { getLanguageFromPath, type Theme } from "@earendil-works/pi-coding-agent";
 import { escapeControls, syntaxHighlight, type Colorize } from "./highlight.js";
+import { formatBashCommand } from "./shell-format.js";
 
 export type View = "formatted" | "plain";
 
@@ -50,7 +51,8 @@ function formatFields(tool: string, data: Record<string, unknown>, syntax: Color
     const label = syntax("syntaxVariable", escapeControls(/^[\w-]+$/.test(key) ? key : JSON.stringify(key)));
     const language = typeof value === "string" ? renderCodeField(tool, key, data) : undefined;
     if (language && typeof value === "string" && value !== "") {
-      return `${label}:\n${indent(syntaxHighlight(value, language, syntax), 2)}`;
+      const source = tool === "bash" && key === "command" ? formatBashCommand(value) : value;
+      return `${label}:\n${indent(syntaxHighlight(source, language, syntax), 2)}`;
     }
     const rendered = syntaxHighlight(serialize(value), "json", syntax);
     return rendered.includes("\n") ? `${label}:\n${indent(rendered, 2)}` : `${label}: ${rendered}`;

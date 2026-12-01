@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
 import { createGrepToolDefinition, createReadToolDefinition, type Theme, type ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { formatArguments, formatCall } from "../src/format.js";
 import { syntaxColors, syntaxHighlight, type Colorize } from "../src/highlight.js";
 import { InspectorView, withInspectorCall } from "../src/render.js";
+import { formatBashCommand } from "../src/shell-format.js";
 
 const plain: Colorize = (_token, value) => value;
 const theme = {
@@ -28,6 +30,38 @@ test("bash is shown as source, with every field, including a long heredoc", () =
   const display = formatArguments("bash", args, "formatted", plain);
   assert.equal(display, `command:\n${command.split("\n").map((line) => `  ${line}`).join("\n")}\ntimeout: 0`);
   assert.deepEqual(JSON.parse(formatArguments("bash", args, "plain", plain)), args);
+});
+
+test("long simple bash commands use display-only continuations with leading operators", () => {
+  const command = 'git status --short --branch && git add -- CHANGELOG.md README.md src/codemode.ts src/config.ts src/index.ts src/render.ts test/codemode.test.ts test/config.test.ts && git commit -m "feat: configure tool formatting exclusions" && git log -1 --format=\'%h %s\'';
+  const formatted = formatBashCommand(command);
+  assert.match(formatted, /\\\n  && git add/);
+  assert.match(formatted, /\\\n  && git commit/);
+  assert.match(formatted, /\\\n    /);
+  assert.equal(formatted.replace(/\\\n {2}(?: {2})?/g, ""), command);
+  assert.equal(spawnSync("bash", ["-n"], { input: formatted }).status, 0);
+  const args = Object.freeze({ command, timeout: 60 });
+  const display = formatArguments("bash", args, "formatted", syntaxColors(theme, "solarized-light"));
+  assert.match(stripTerminalSequences(display), /\\\n    && git add/);
+  assert.match(display, /\x1b\[3[0-7]m/);
+  assert.deepEqual(JSON.parse(formatArguments("bash", args, "plain", plain)), args);
+  assert.equal(args.command, command);
+});
+
+test("bash continuations avoid complex or ambiguous shell syntax", () => {
+  const suffix = " x".repeat(45);
+  const cases = [
+    `printf '%s' "$(echo hello)" && echo${suffix}`,
+    `echo foo | grep foo && echo${suffix}`,
+    `echo foo; echo${suffix}`,
+    `echo foo # comment && echo${suffix}`,
+    `echo foo\\ bar && echo${suffix}`,
+    `cat <<'EOF'\nhello && world\nEOF\n${suffix}`,
+    `echo "unterminated${suffix}`,
+    `echo ${"x".repeat(90)}&&echo y`,
+  ];
+  for (const command of cases) assert.equal(formatBashCommand(command), command);
+  assert.equal(formatBashCommand("echo short && echo done"), "echo short && echo done");
 });
 
 test("formatted write lifts the path into the header and still highlights content by file type", () => {
