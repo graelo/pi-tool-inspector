@@ -11,8 +11,8 @@ function start(calls: CodemodeCalls, id: string, name: string, args: unknown, pa
   calls.start({ type: "tool_execution_start", toolCallId: id, toolName: name, args, parentToolCallId: parent });
 }
 
-function end(calls: CodemodeCalls, id: string, name: string, isError: boolean, parent?: string) {
-  calls.end({ type: "tool_execution_end", toolCallId: id, toolName: name, isError, result: {}, parentToolCallId: parent });
+function end(calls: CodemodeCalls, id: string, name: string, isError: boolean, parent?: string, result: unknown = {}) {
+  calls.end({ type: "tool_execution_end", toolCallId: id, toolName: name, isError, result, parentToolCallId: parent });
 }
 
 function remember(calls: CodemodeCalls, nestedCalls: Extract<Remembered, { role: "toolResult" }>["nestedCalls"]) {
@@ -41,6 +41,44 @@ test("correlates parallel calls by ID without duplicating Pi's provisional rows"
   assert.deepEqual(rows[0].args, { command: "a".repeat(1_000) });
   assert.equal(rows[1].status, "error");
   assert.equal(rows.length, 2);
+});
+
+test("nested Bash failures show the structured exit code and diagnostic instead of noisy output", () => {
+  const calls = new CodemodeCalls();
+  const preview = "minified bundle starts here";
+  const diagnostic = "fatal: not a git repository";
+  start(calls, "cm", "codemode", {});
+  start(calls, "cm/1", "bash", { command: "rg something dist; git status" }, "cm");
+  end(calls, "cm/1", "bash", true, "cm", { structuredContent: {
+    exit_code: 128, output: `${preview}${"x".repeat(50_000)}\n${diagnostic}\n`,
+  } });
+  start(calls, "cm/2", "bash", { command: "echo ordinary output; exit 1" }, "cm");
+  end(calls, "cm/2", "bash", true, "cm", { structuredContent: { exit_code: 1, output: "not a diagnostic\n" } });
+  end(calls, "cm", "codemode", false);
+  const details = { calls: [
+    { id: "cm/1", name: "bash", args: "preview", status: "error", error: preview },
+    { id: "cm/2", name: "bash", args: "preview", status: "error", error: "not a diagnostic" },
+  ] };
+  const view = new InspectorView();
+  view.excludedTools.add("bash");
+  const theme = { fg: (_token: string, value: string) => value, bold: (value: string) => value } as Theme;
+  const render = withCodemodeResult({ renderResult: () => new Text("native output", 0, 0) }, calls, view).renderResult!;
+  const ctx = {
+    toolCallId: "cm", state: {}, args: {}, argsComplete: true, cwd: process.cwd(),
+    expanded: false, outputPad: 1, isError: false, isPartial: false, showImages: false,
+    lastComponent: undefined, executionStarted: true, durationMs: undefined,
+    keyText: () => "", keyHint: () => "", invalidate() {},
+  };
+  const output = () => render({ content: [], details }, { expanded: false, isPartial: false }, theme, ctx).render(80).join("\n");
+  const live = output();
+  assert.match(live, /bash · exit 128\s+fatal: not a git repository/);
+  assert.match(live, /bash · exit 1\b/);
+  assert.doesNotMatch(live, /Error preview|bundle starts here|not a diagnostic/);
+  assert.match(live, /native output/);
+
+  calls.clear();
+  assert.match(output(), /Error preview: minified bundle starts here/);
+  assert.doesNotMatch(output(), /exit 128/);
 });
 
 test("shows effective result-hook arguments without editing inputs", () => {

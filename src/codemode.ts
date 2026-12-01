@@ -11,12 +11,18 @@ type SavedCalls = NonNullable<ResultMessage["nestedCalls"]>;
 type SavedCall = SavedCalls["calls"][number];
 type Status = "running" | "ok" | "error" | "cancelled" | "unfinished";
 
+interface BashFailure {
+  exitCode: number;
+  diagnostic?: string;
+}
+
 interface LiveCall {
   id: string;
   name: string;
   args?: unknown;
   status: Status;
   durationMs?: number;
+  bashFailure?: BashFailure;
 }
 
 interface NativeCall extends LiveCall {
@@ -35,6 +41,28 @@ interface CallRow extends LiveCall {
 
 function snapshot(value: unknown): unknown {
   try { return structuredClone(value); } catch { return undefined; }
+}
+
+function readBashFailure(result: unknown): BashFailure | undefined {
+  const data = asRecord(asRecord(result)?.structuredContent);
+  const exitCode = data?.exit_code;
+  if (typeof exitCode !== "number" || !Number.isInteger(exitCode) || exitCode === 0) return undefined;
+  const output = data?.output;
+  if (typeof output !== "string") return { exitCode };
+
+  // Bash combines stdout and stderr. Don't label arbitrary output as an error:
+  // only add the final line if it looks like a diagnostic. Pi retains the tail.
+  const limit = 2048;
+  const tail = output.slice(-limit).trimEnd();
+  const boundary = tail.lastIndexOf("\n");
+  const line = tail.slice(boundary + 1).trimStart();
+  if ((boundary < 0 && output.length > limit) || !/^(?:fatal|error|bash|sh): /i.test(line)) return { exitCode };
+  const maxDiagnosticLength = 180;
+  const chars = Array.from(line);
+  const diagnostic = chars.length > maxDiagnosticLength
+    ? chars.slice(0, maxDiagnosticLength - 1).join("") + "…"
+    : line;
+  return { exitCode, diagnostic };
 }
 
 export class CodemodeCalls {
@@ -80,6 +108,7 @@ export class CodemodeCalls {
     if (!call) return;
     call.status = event.isError ? "error" : "ok";
     call.durationMs = event.durationMs;
+    if (event.isError && call.name === "bash") call.bashFailure = readBashFailure(event.result);
   }
 
   remember(message: MessageEndEvent["message"]): void {
@@ -179,6 +208,7 @@ function toRow(live: LiveCall | undefined, saved: SavedCall | undefined, native:
     args,
     status: !partial && status === "running" ? "unfinished" : status,
     durationMs: native?.durationMs ?? live?.durationMs ?? saved?.durationMs,
+    bashFailure: live?.bashFailure,
     error: native?.error ?? saved?.error,
     cost: native?.cost,
     modelRef: modelCall ? native?.args : undefined,
@@ -222,7 +252,9 @@ export function withCodemodeResult(native: ToolRenderers, calls: CodemodeCalls, 
           const [mark, tone] = STATUS[call.status];
           const duration = typeof call.durationMs === "number" ? ` · ${Math.round(call.durationMs)} ms` : "";
           const cost = typeof call.cost === "number" ? ` · $${call.cost.toPrecision(3)}` : "";
-          const title = `${syntax(tone, mark)} ${syntax("toolTitle", escapeControls(call.name))}${syntax("dim", duration + cost)}`;
+          const failure = call.status === "error" ? call.bashFailure : undefined;
+          const exit = failure ? syntax("error", ` · exit ${failure.exitCode}`) : "";
+          const title = `${syntax(tone, mark)} ${syntax("toolTitle", escapeControls(call.name))}${syntax("dim", duration + cost)}${exit}`;
           lines.push(indent(title, padding));
           if (mode === "formatted" && view.excludedTools.has(call.name)) {
             // Keep the status row without expanding arguments for excluded tools.
@@ -239,7 +271,11 @@ export function withCodemodeResult(native: ToolRenderers, calls: CodemodeCalls, 
             const bytes = typeof call.argumentsBytes === "number" ? ` (${call.argumentsBytes} bytes)` : "";
             lines.push(indent(syntax("muted", `Arguments unavailable${bytes}`), padding + 2));
           }
-          if (call.error) lines.push(indent(syntax("error", `Error preview: ${escapeControls(call.error)}`), padding + 2));
+          if (failure?.diagnostic) {
+            lines.push(indent(syntax("error", escapeControls(failure.diagnostic)), padding + 2));
+          } else if (!failure && call.error) {
+            lines.push(indent(syntax("error", `Error preview: ${escapeControls(call.error)}`), padding + 2));
+          }
         }
         if (attributes.incomplete) lines.push(syntax("warning", "Pi's saved nested-call record is incomplete."));
         if (lines.every((line) => typeof line === "string")) panel.setBody(`\n${lines.join("\n")}`, 0);
