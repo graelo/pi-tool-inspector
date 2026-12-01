@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-01
+
 ### Fixed
 
 - Show the exit code and a short final diagnostic for failed nested Bash calls when Pi provides structured output, instead of mistaking the start of combined command output for the error.
