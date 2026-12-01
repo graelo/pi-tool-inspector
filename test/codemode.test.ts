@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Theme, ToolRenderers } from "@earendil-works/pi-coding-agent";
+import { Text } from "@earendil-works/pi-tui";
+import { CodemodeCalls, withCodemodeResult } from "../src/codemode.js";
+import { InspectorView } from "../src/render.js";
+
+type Remembered = Parameters<CodemodeCalls["remember"]>[0];
+
+function start(calls: CodemodeCalls, id: string, name: string, args: unknown, parent?: string) {
+  calls.start({ type: "tool_execution_start", toolCallId: id, toolName: name, args, parentToolCallId: parent });
+}
+
+function end(calls: CodemodeCalls, id: string, name: string, isError: boolean, parent?: string) {
+  calls.end({ type: "tool_execution_end", toolCallId: id, toolName: name, isError, result: {}, parentToolCallId: parent });
+}
+
+function remember(calls: CodemodeCalls, nestedCalls: Extract<Remembered, { role: "toolResult" }>["nestedCalls"]) {
+  calls.remember({
+    role: "toolResult", toolName: "codemode", toolCallId: "cm", nestedCalls,
+    content: [], isError: false, timestamp: 0,
+  });
+}
+
+test("correlates parallel calls by ID without duplicating Pi's provisional rows", () => {
+  const calls = new CodemodeCalls();
+  start(calls, "cm", "codemode", { code: "fixture" });
+  const first = { command: "a".repeat(1_000) };
+  start(calls, "cm/1", "bash", first, "cm");
+  start(calls, "cm/2", "bash", { command: "second" }, "cm");
+  end(calls, "cm/2", "bash", true, "cm");
+  const provisional = { id: "cm/?", name: "bash", args: "preview...", status: "running" };
+  const second = { id: "cm/2", name: "bash", args: '{"command":"second"}', status: "error" };
+  let { rows } = calls.describe("cm", { calls: [provisional, second] }, true);
+  assert.deepEqual(rows.map(({ id, status }) => [id, status]), [["cm/1", "running"], ["cm/2", "error"]]);
+  assert.deepEqual(rows[0].args, first);
+  first.command = "later mutation";
+  end(calls, "cm/1", "bash", false, "cm");
+  end(calls, "cm", "codemode", false);
+  ({ rows } = calls.describe("cm", { calls: [{ ...provisional, id: "cm/1", status: "ok" }, second] }, false));
+  assert.deepEqual(rows[0].args, { command: "a".repeat(1_000) });
+  assert.equal(rows[1].status, "error");
+  assert.equal(rows.length, 2);
+});
+
+test("shows effective result-hook arguments without editing inputs", () => {
+  const calls = new CodemodeCalls();
+  start(calls, "cm", "codemode", {});
+  start(calls, "cm/1", "mcp__test__search", { q: "before" }, "cm");
+  const input = Object.freeze({ q: "after" });
+  assert.equal(calls.result({
+    type: "tool_result", toolCallId: "cm/1", toolName: "mcp__test__search",
+    parentToolCallId: "cm", input, content: [], details: undefined, isError: false,
+  }), undefined);
+  assert.deepEqual(calls.describe("cm", undefined, true).rows[0].args, input);
+  assert.deepEqual(input, { q: "after" });
+});
+
+test("keeps only descendants of codemode and groups deeper descendants under the correct call", () => {
+  const calls = new CodemodeCalls();
+  start(calls, "other", "other", {});
+  start(calls, "other/1", "read", {}, "other");
+  start(calls, "cm", "codemode", {});
+  start(calls, "cm/1", "custom", {}, "cm");
+  start(calls, "cm/2", "read", {}, "cm");
+  start(calls, "cm/1/1", "bash", {}, "cm/1");
+  assert.deepEqual(calls.describe("cm", undefined, true).rows.map(({ id }) => id), ["cm/1", "cm/1/1", "cm/2"]);
+  assert.deepEqual(calls.describe("other", undefined, true).rows, []);
+  calls.clear();
+  assert.deepEqual(calls.describe("cm", undefined, false).rows, []);
+});
+
+test("uses saved full arguments and labels absent arguments as previews or unavailable", () => {
+  const calls = new CodemodeCalls();
+  remember(calls, {
+    calls: [
+      { id: "cm/1", name: "read", arguments: { path: "full" }, status: "ok" },
+      { id: "cm/2", name: "bash", argumentsBytes: 9_000, status: "ok" },
+      { id: "cm/3", name: "write", argumentsBytes: 9_500, status: "unfinished" },
+    ],
+    complete: false,
+  });
+  const { rows, incomplete } = calls.describe("cm", { calls: [
+    { id: "cm/1", name: "read", args: '{"path":"full"}', status: "ok" },
+    { id: "cm/2", name: "bash", args: '{"command":"preview...', status: "ok" },
+    { id: "cm/models.classify/1", name: "models.classify", args: "local/model", status: "ok" },
+  ] }, false);
+  assert.equal(incomplete, true);
+  assert.deepEqual(rows[0].args, { path: "full" });
+  assert.equal(rows[0].preview, undefined);
+  assert.equal(rows[1].args, undefined);
+  assert.equal(rows[1].preview, '{"command":"preview...');
+  assert.equal(rows[2].modelRef, "local/model");
+  assert.equal(rows[3].argumentsBytes, 9_500);
+  assert.equal(rows[3].status, "unfinished");
+});
+
+test("delegates script output without mutating native details or exporting live cached arguments", () => {
+  const calls = new CodemodeCalls();
+  start(calls, "cm", "codemode", {});
+  start(calls, "cm/1", "bash", { command: "live-only-marker" }, "cm");
+  const view = new InspectorView();
+  const theme = { fg: (_token: string, value: string) => value, bold: (value: string) => value } as Theme;
+  const nativeCall = Object.freeze({ id: "cm/1", name: "bash", args: "preview", status: "ok" });
+  const details = Object.freeze({ calls: Object.freeze([nativeCall]), fullOutputPath: "/tmp/output" });
+  const content = [{ type: "text" as const, text: "script output" }];
+  const result = Object.freeze({ details, content });
+  const renderResult: NonNullable<ToolRenderers["renderResult"]> = (resultArg) => {
+    assert.equal(resultArg.content, content);
+    assert.equal(resultArg.details?.fullOutputPath, "/tmp/output");
+    return new Text(String(resultArg.details.calls.length) + " script output", 0, 0);
+  };
+  const inspectResult = withCodemodeResult({ renderResult }, calls, view).renderResult!;
+  const ctx = {
+    toolCallId: "cm", state: {}, args: {}, argsComplete: true, cwd: process.cwd(),
+    expanded: false, outputPad: 1, isError: false, isPartial: false, showImages: false,
+    lastComponent: undefined, executionStarted: true, durationMs: undefined,
+    keyText: () => "", keyHint: () => "", invalidate() {},
+  };
+  const options = { expanded: false, isPartial: false };
+  const plain = inspectResult(result, options, theme, ctx).render(60).join("\n");
+  assert.match(plain, /live-only-marker/);
+  assert.match(plain, /0 script output/);
+  assert.equal(details.calls.length, 1);
+  const exportResult = { ...result, isError: false };
+  const exported = inspectResult(exportResult, options, theme, ctx).render(60).join("\n");
+  assert.doesNotMatch(exported, /live-only-marker/);
+  assert.match(exported, /1 script output/);
+});

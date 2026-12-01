@@ -1,0 +1,44 @@
+{
+  "name": "@graelo/pi-tool-inspector",
+  "version": "0.1.0",
+  "description": "Inspect syntax-highlighted tool calls and nested codemode arguments in Pi without changing execution",
+  "type": "module",
+  "main": "src/index.ts",
+  "files": ["src", "CHANGELOG.md"],
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "tsx --test test/**/*.test.ts"
+  },
+  "dependencies": {
+    "@graelo/pi-ext-config": "^0.2.0",
+    "highlight.js": "^11.11.1"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "^1.7.0",
+    "@earendil-works/pi-tui": "^1.7.0",
+    "@types/node": "^24",
+    "tsx": "^4.23.11",
+    "typescript": "^6.0.3"
+  },
+  "pi": {
+    "extensions": ["./src/index.ts"]
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/graelo/pi-tool-inspector.git"
+  },
+  "keywords": ["pi-extension", "pi-package", "pi", "tools", "codemode", "syntax-highlighting"],
+  "engines": {
+    "node": ">=24"
+  },
+  "author": "graelo <graelo@graelo.cc>",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}
