@@ -48,6 +48,23 @@ test("long simple bash commands use display-only continuations with leading oper
   assert.equal(args.command, command);
 });
 
+test("bash continuations preserve ANSI-C strings and escaped characters inside quotes", () => {
+  const quoted = String.raw`$'### Added\n\n- It\'s a quoted \\ path and && more'`;
+  const command = `printf '%s\\n' --alpha --beta --gamma --delta --epsilon --zeta --eta --theta --iota --changelog ${quoted} --checks-json '["npm","test"]'`;
+  const formatted = formatBashCommand(command);
+  assert.notEqual(formatted, command);
+  assert.ok(formatted.includes(quoted));
+  assert.equal(formatted.replace(/\\\n {2}(?: {2})?/g, ""), command);
+  const originalResult = spawnSync("bash", ["-c", command], { encoding: "utf8" });
+  const formattedResult = spawnSync("bash", ["-c", formatted], { encoding: "utf8" });
+  assert.equal(originalResult.status, 0);
+  assert.equal(formattedResult.status, 0);
+  assert.equal(formattedResult.stdout, originalResult.stdout);
+  const args = { command };
+  assert.deepEqual(JSON.parse(formatArguments("bash", args, "plain", plain)), args);
+  assert.ok(formatArguments("bash", args, "formatted", plain).includes(quoted));
+});
+
 test("bash continuations avoid complex or ambiguous shell syntax", () => {
   const suffix = " x".repeat(45);
   const cases = [
@@ -58,6 +75,8 @@ test("bash continuations avoid complex or ambiguous shell syntax", () => {
     `echo foo\\ bar && echo${suffix}`,
     `cat <<'EOF'\nhello && world\nEOF\n${suffix}`,
     `echo "unterminated${suffix}`,
+    `echo $'unterminated\\'${suffix}`,
+    `echo "escaped \\" quote"${suffix}`,
     `echo ${"x".repeat(90)}&&echo y`,
   ];
   for (const command of cases) assert.equal(formatBashCommand(command), command);

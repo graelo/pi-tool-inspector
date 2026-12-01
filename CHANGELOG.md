@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Display long, simple Bash commands with readable line continuations while preserving the original arguments.
+- Display long, simple Bash commands with readable line continuations while preserving the original arguments, including ANSI-C quoted strings.
 
 - Configure tools that use compact native views in formatted mode with `excludedTools`. Plain mode still exposes their arguments.
 
