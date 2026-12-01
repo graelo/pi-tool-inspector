@@ -95,6 +95,36 @@ test("uses saved full arguments and labels absent arguments as previews or unava
   assert.equal(rows[3].status, "unfinished");
 });
 
+test("excluded nested tools keep their status but do not expand arguments", () => {
+  const calls = new CodemodeCalls();
+  start(calls, "cm", "codemode", {});
+  start(calls, "cm/1", "todo_write", { todos: [{ content: "hidden marker" }] }, "cm");
+  start(calls, "cm/2", "bash", { command: "visible marker" }, "cm");
+  const view = new InspectorView();
+  view.excludedTools.add("todo_write");
+  const theme = { fg: (_token: string, value: string) => value, bold: (value: string) => value } as Theme;
+  const renderResult: NonNullable<ToolRenderers["renderResult"]> = () => new Text("output", 0, 0);
+  const render = withCodemodeResult({ renderResult }, calls, view).renderResult!;
+  const ctx = {
+    toolCallId: "cm", state: {}, args: {}, argsComplete: true, cwd: process.cwd(),
+    expanded: false, outputPad: 1, isError: false, isPartial: false, showImages: false,
+    lastComponent: undefined, executionStarted: true, durationMs: undefined,
+    keyText: () => "", keyHint: () => "", invalidate() {},
+  };
+  for (const mode of ["formatted", "plain"] as const) {
+    view.view = mode;
+    const output = render({ content: [], details: {} }, { expanded: false, isPartial: false }, theme, ctx).render(80).join("\n");
+    assert.match(output, /todo_write/);
+    if (mode === "formatted") assert.doesNotMatch(output, /hidden marker/);
+    else assert.match(output, /hidden marker/);
+    assert.match(output, /visible marker/);
+  }
+  view.view = "formatted";
+  view.excludedTools.clear();
+  const output = render({ content: [], details: {} }, { expanded: false, isPartial: false }, theme, ctx).render(80).join("\n");
+  assert.match(output, /hidden marker/);
+});
+
 test("delegates script output without mutating native details or exporting live cached arguments", () => {
   const calls = new CodemodeCalls();
   start(calls, "cm", "codemode", {});
@@ -122,6 +152,13 @@ test("delegates script output without mutating native details or exporting live 
   assert.match(plain, /live-only-marker/);
   assert.match(plain, /0 script output/);
   assert.equal(details.calls.length, 1);
+  view.excludedTools.add("codemode");
+  const excluded = inspectResult(result, options, theme, ctx).render(60).join("\n");
+  assert.doesNotMatch(excluded, /live-only-marker/);
+  assert.match(excluded, /1 script output/);
+  view.view = "plain";
+  const includedPlain = inspectResult(result, options, theme, ctx).render(60).join("\n");
+  assert.match(includedPlain, /live-only-marker/);
   const exportResult = { ...result, isError: false };
   const exported = inspectResult(exportResult, options, theme, ctx).render(60).join("\n");
   assert.doesNotMatch(exported, /live-only-marker/);

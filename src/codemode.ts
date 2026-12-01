@@ -204,6 +204,11 @@ export function withCodemodeResult(native: ToolRenderers, calls: CodemodeCalls, 
       const panel = InspectorComponent.from(context.lastComponent, view);
       panel.refreshRow = isExport ? undefined : context.invalidate;
       panel.clear();
+      if (!isExport && view.view === "formatted" && view.excludedTools.has("codemode")) {
+        panel.native = renderResult(result, options, theme, { ...context, lastComponent: panel.native });
+        panel.addChild(panel.native ?? new Text("", 0, 0));
+        return panel;
+      }
       const details = asRecord(result.details);
       const attributes = isExport ? undefined : calls.describe(context.toolCallId, details, options.isPartial);
       if (attributes?.rows.length || attributes?.incomplete) {
@@ -218,7 +223,9 @@ export function withCodemodeResult(native: ToolRenderers, calls: CodemodeCalls, 
           const cost = typeof call.cost === "number" ? ` · $${call.cost.toPrecision(3)}` : "";
           const title = `${syntax(tone, mark)} ${syntax("toolTitle", escapeControls(call.name))}${syntax("dim", duration + cost)}`;
           lines.push(indent(title, padding));
-          if (call.args !== undefined) {
+          if (view.view === "formatted" && view.excludedTools.has(call.name)) {
+            // Keep the status row without expanding arguments for excluded tools.
+          } else if (call.args !== undefined) {
             lines.push(indent(formatArguments(call.name, call.args, view.view, syntax), padding + 2));
           } else if (call.modelRef !== undefined) {
             lines.push(indent(`model: ${escapeControls(call.modelRef)}`, padding + 2));

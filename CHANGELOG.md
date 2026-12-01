@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Configure tools that use compact native views in formatted mode with `excludedTools`. Plain mode still exposes their arguments.
+
 ## [0.1.0]
 
 - Format and syntax-highlight direct tool arguments and codemode scripts.

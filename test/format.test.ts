@@ -129,6 +129,22 @@ test("read and grep use native one-line calls, with full arguments available in 
   }
 });
 
+test("configured exclusions switch between compact fallback and full plain arguments", () => {
+  const view = new InspectorView();
+  view.excludedTools.add("todo_write");
+  const render = withInspectorCall("todo_write", undefined, view).renderCall!;
+  const args = { todos: [{ content: "test marker" }] };
+  const ctx = context();
+  const row = render(args, theme, ctx);
+  assert.deepEqual(row.render(80).map((line) => line.trimEnd()), ["todo_write"]);
+  view.view = "plain";
+  render(args, theme, { ...ctx, lastComponent: row });
+  assert.match(row.render(80).join("\n"), /test marker/);
+  view.view = "formatted";
+  render(args, theme, { ...ctx, lastComponent: row });
+  assert.deepEqual(row.render(80).map((line) => line.trimEnd()), ["todo_write"]);
+});
+
 test("native calls keep their own lastComponent and state across inspector redraws", () => {
   const ctx = context();
   const view = new InspectorView();

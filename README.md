@@ -69,6 +69,28 @@ at `<repo-root>/.pi/extensions/pi-tool-inspector/config.json` in a trusted
 project. A readable trusted project config takes precedence. Run `/reload`
 after editing it. The picker only changes the current session.
 
+## Excluding tools
+
+The same optional config can exclude tools from inspector formatting:
+
+```json
+{
+  "theme": "pi",
+  "excludedTools": ["read", "edit", "grep", "todo_read", "todo_edit", "todo_write", "my_tool"]
+}
+```
+
+By default the list contains `read`, `edit`, and `grep`. Specify exact,
+case-sensitive tool names; the configured array
+**replaces** the defaults, so include those names to keep them excluded. Use
+`[]` to format all tools.
+
+In formatted mode, direct excluded calls use their native renderer, or a compact
+name-only header if they have no call renderer. Nested excluded calls retain
+their status row without expanding arguments. Plain mode shows all available
+arguments, including for excluded tools. Excluding `codemode` also restores its
+native result view in formatted mode. No tool execution or saved data is changed.
+
 ## Scope and limits
 
 The extension doesn't register or run tools, change model context, or write

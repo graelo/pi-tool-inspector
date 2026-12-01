@@ -1,18 +1,19 @@
 import type { Theme, ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { Container, Text, type Component } from "@earendil-works/pi-tui";
 import { formatCall, type View } from "./format.js";
-import { syntaxColors } from "./highlight.js";
+import { escapeControls, syntaxColors } from "./highlight.js";
+import { DEFAULT_EXCLUDED_TOOLS } from "./config.js";
 
 type CallContext = Parameters<NonNullable<ToolRenderers["renderCall"]>>[2];
 
 // Edit places its diff inside the call component. Custom tools may also put
 // controls or other specialized content there, so keep unknown renderers visible.
 const NATIVE_HEADER_ONLY = new Set(["bash", "powershell", "read", "write", "grep", "find", "ls", "codemode"]);
-const NATIVE_IN_FORMATTED_VIEW = new Set(["read", "edit", "grep"]);
 
 export class InspectorView {
   view: View = "formatted";
   theme = "pi";
+  excludedTools = new Set<string>(DEFAULT_EXCLUDED_TOOLS);
   themeOverride?: Theme;
   private components = new Set<WeakRef<InspectorComponent>>();
 
@@ -74,8 +75,10 @@ export function withInspectorCall(tool: string, native: ToolRenderers | undefine
         // A downstream call renderer should not prevent inspection of the arguments.
         row.native = undefined;
       }
-      if (view.view === "formatted" && NATIVE_IN_FORMATTED_VIEW.has(tool) && row.native) {
-        row.addChild(row.native);
+      if (view.view === "formatted" && view.excludedTools.has(tool)) {
+        if (row.native) row.addChild(row.native);
+        else row.setBody(syntaxColors(theme, view.theme, view.themeOverride)("toolTitle", theme.bold(escapeControls(tool))),
+          native?.renderShell === "self" ? context.outputPad : 0);
         return row;
       }
       const syntax = syntaxColors(theme, view.theme, view.themeOverride);

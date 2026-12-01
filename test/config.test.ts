@@ -18,7 +18,7 @@ test("inspector config uses Pi project trust and falls back on invalid values", 
   };
   mkdirSync(join(cwd, ".git"), { recursive: true });
   const load = (trusted: boolean) => loadInspectorConfig({ cwd, isProjectTrusted: () => trusted }, { agentDir });
-  assert.deepEqual(load(true), { theme: "pi", diagnostics: [] });
+  assert.deepEqual(load(true), { theme: "pi", excludedTools: ["read", "edit", "grep"], diagnostics: [] });
   write(global, { theme: "solarized-light" });
   write(project, { theme: "solarized-dark" });
   assert.equal(load(false).theme, "solarized-light");
@@ -26,4 +26,12 @@ test("inspector config uses Pi project trust and falls back on invalid values", 
   write(project, { theme: 42 });
   assert.equal(load(true).theme, "pi");
   assert.match(load(true).diagnostics[0], /non-empty string/);
+  write(project, { theme: "solarized-light", excludedTools: [" custom ", "todo_edit"] });
+  assert.deepEqual(load(true).excludedTools, ["custom", "todo_edit"]);
+  write(project, { excludedTools: [] });
+  assert.deepEqual(load(true).excludedTools, []);
+  write(project, { theme: "solarized-light", excludedTools: [42] });
+  assert.equal(load(true).theme, "solarized-light");
+  assert.deepEqual(load(true).excludedTools, ["read", "edit", "grep"]);
+  assert.match(load(true).diagnostics[0], /excludedTools/);
 });

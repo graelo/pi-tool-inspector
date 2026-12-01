@@ -38,7 +38,8 @@ export default function toolInspector(pi: ExtensionAPI): void {
     for (const entry of ctx.sessionManager.getEntries()) {
       if (entry.type === "message") calls.remember(entry.message);
     }
-    const { theme, diagnostics } = loadInspectorConfig(ctx);
+    const { theme, excludedTools, diagnostics } = loadInspectorConfig(ctx);
+    view.excludedTools = new Set(excludedTools);
     for (const problem of diagnostics) ctx.ui.notify(`${EXTENSION_ID}: ${problem}`, "warning");
     if (!setTheme(view, ctx.ui, theme)) {
       setTheme(view, ctx.ui, DEFAULT_THEME);
