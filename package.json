@@ -1,6 +1,6 @@
 {
   "name": "@graelo/pi-tool-inspector",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Inspect syntax-highlighted tool calls and nested codemode arguments in Pi without changing execution",
   "type": "module",
   "main": "src/index.ts",
