@@ -7,15 +7,18 @@ calls and leaves Pi's compact rendering in place where it's already readable.
   default, including inline read ranges. Other calls show their arguments in
   order: shell commands, codemode JavaScript, and write content are highlighted
   as source, and other values use highlighted JSON. `write` shows its path in
-  the header above the content. Long simple Bash commands, including basic
-  pipelines, semicolon-separated commands, and simple quoted variables, use
-  display-only continuations fitted to the terminal. Compound commands,
-  line-sensitive expansions such as `$LINENO`, and multiline input are left
-  unchanged. Long lines wrap without added ellipses. Plain mode shows the
-  original arguments.
+  the header above the content. Bash pipelines and command chains get a line
+  per stage, and long argument lists wrap at word boundaries where possible.
+  The layout targets 80 columns or the narrower viewport. A `\` indicates a
+  shell continuation; an indented `↳` indicates a visual wrap. The latter is
+  used for overlong words and for wrapping where continuations aren't safe,
+  such as incomplete input or commands using `$LINENO`. Existing line breaks
+  are preserved. Plain mode shows the original arguments.
 - **Codemode:** the script and the calls it actually made are shown separately.
   Nested arguments and status are matched by call ID, including parallel
-  calls. Pi still renders script output and its usual output controls.
+  calls. Captured Bash commands use the same layout as direct Bash calls;
+  the codemode JavaScript and other languages are only highlighted. Pi still
+  renders script output and its usual output controls.
 - **Native results:** existing tool result renderers stay in place, including
   diffs and images. Pi's edit diff is still visible in plain view.
 
@@ -119,3 +122,8 @@ npm pack --dry-run
 To inspect a reproducible transcript without calling a model or executing the
 tools, run `node test/fixtures/make-replay.mjs <new-session.jsonl>`, then open
 it with `pi --offline -e ./src/index.ts --session <new-session.jsonl>`.
+
+Bash analysis uses a shipped Tree-sitter WASM grammar; users do not need a
+native compiler or a shell formatter. See the [Bash formatting plan](docs/bash-formatting-plan.md)
+for the design and `bash scripts/update-bash-grammar.sh` to refresh the pinned
+grammar artifact.

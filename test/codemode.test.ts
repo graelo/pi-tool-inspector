@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { before, test } from "node:test";
 import type { Theme, ToolRenderers } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { Text, visibleWidth } from "@earendil-works/pi-tui";
 import { CodemodeCalls, withCodemodeResult } from "../src/codemode.js";
 import { InspectorView } from "../src/render.js";
+import { initializeBashFormatter } from "../src/shell-format.js";
+import { diagnosticPipeline, licenseLookup } from "./fixtures/bash-formatting.js";
+
+before(initializeBashFormatter);
 
 type Remembered = Parameters<CodemodeCalls["remember"]>[0];
 
@@ -179,9 +183,44 @@ test("nested Bash continuations account for depth when the terminal resizes", ()
   };
   const panel = render({ content: [], details: {} }, { expanded: false, isPartial: false }, theme, ctx);
   const tail = (width: number, count: number) => panel.render(width).slice(-count).map((line) => line.trim());
-  assert.deepEqual(tail(100, 2), [`echo ${word} | cat`, "native output"]);
+  assert.deepEqual(tail(100, 3), [`echo ${word} \\`, "| cat", "native output"]);
   assert.deepEqual(tail(84, 3), [`echo ${word} \\`, "| cat", "native output"]);
   assert.deepEqual(tail(80, 4), ["echo \\", `${word} \\`, "| cat", "native output"]);
+});
+
+test("reported Bash commands render from captured and resumed arguments but not previews", () => {
+  const calls = new CodemodeCalls();
+  start(calls, "cm", "codemode", {});
+  start(calls, "cm/1", "bash", { command: diagnosticPipeline }, "cm");
+  remember(calls, { complete: true, calls: [
+    { id: "cm/2", name: "bash", arguments: { command: licenseLookup }, status: "ok" },
+    { id: "cm/3", name: "bash", argumentsBytes: 9000, status: "ok" },
+  ] });
+  const details = { calls: [{ id: "cm/3", name: "bash", status: "ok", args: "preview | not-a-pipeline" }] };
+  const view = new InspectorView();
+  const theme = { fg: (_token: string, value: string) => value, bold: (value: string) => value } as Theme;
+  const render = withCodemodeResult({ renderResult: () => new Text("native output", 0, 0) }, calls, view).renderResult!;
+  const ctx = {
+    toolCallId: "cm", state: {}, args: {}, argsComplete: true, cwd: process.cwd(),
+    expanded: false, outputPad: 1, isError: false, isPartial: false, showImages: false,
+    lastComponent: undefined, executionStarted: true, durationMs: undefined,
+    keyText: () => "", keyHint: () => "", invalidate() {},
+  };
+  const options = { expanded: false, isPartial: false };
+  const result = { content: [], details };
+  const panel = render(result, options, theme, ctx);
+  for (const width of [60, 80, 160]) {
+    const rows = panel.render(width);
+    assert.ok(rows.every((line) => visibleWidth(line) <= width));
+    const content = rows.map((line) => line.trimEnd()).join("\n");
+    assert.match(content, /2>&1 \\\n +\| +sed/);
+    assert.match(content, /\n +\| head -5/);
+    assert.match(content, /Pi argument preview: preview \| not-a-pipeline/);
+  }
+  view.view = "plain";
+  const raw = render(result, options, theme, { ...ctx, lastComponent: panel }).render(600);
+  const commands = raw.map((line) => line.trim()).filter((line) => line.startsWith('"command":'));
+  assert.deepEqual(commands.map((line) => JSON.parse(`{${line}}`).command), [diagnosticPipeline, licenseLookup]);
 });
 
 test("delegates script output without mutating native details or exporting live cached arguments", () => {

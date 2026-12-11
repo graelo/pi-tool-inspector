@@ -1,7 +1,7 @@
 import { inspect } from "node:util";
 import { getLanguageFromPath, type Theme } from "@earendil-works/pi-coding-agent";
 import { escapeControls, syntaxHighlight, type Colorize } from "./highlight.js";
-import { formatBashCommand, type ShellLayout } from "./shell-format.js";
+import { renderBashCommand, type ShellLayout } from "./shell-format.js";
 
 export type View = "formatted" | "plain";
 
@@ -37,17 +37,19 @@ function renderCodeField(tool: string, key: string, args: Record<string, unknown
   return undefined;
 }
 
-export function formatArguments(tool: string, args: unknown, view: View, syntax: Colorize, layout?: ShellLayout): string {
+export function formatArguments(
+  tool: string, args: unknown, view: View, syntax: Colorize, layout?: ShellLayout, streaming = false,
+): string {
   const data = asRecord(args);
   if (args === undefined) return "";
   if (view === "plain") return escapeControls(serialize(args));
   if (!data || !Object.keys(data).length) return syntaxHighlight(serialize(args), "json", syntax);
-  return formatFields(tool, data, syntax, { layout });
+  return formatFields(tool, data, syntax, { layout, streaming });
 }
 
 function formatFields(
   tool: string, data: Record<string, unknown>, syntax: Colorize,
-  { omit, layout }: { omit?: string; layout?: ShellLayout },
+  { omit, layout, streaming }: { omit?: string; layout?: ShellLayout; streaming?: boolean },
 ): string {
   return Object.entries(data).filter(([key]) => key !== omit).map(([key, value]) => {
     // Quote unusual keys so empty names, newlines and embedded punctuation stay distinguishable.
@@ -55,10 +57,10 @@ function formatFields(
     const language = typeof value === "string" ? renderCodeField(tool, key, data) : undefined;
     if (language && typeof value === "string" && value !== "") {
       const codeIndent = 2;
-      const source = tool === "bash" && key === "command"
-        ? formatBashCommand(value, layout && { width: layout.width, indent: layout.indent + codeIndent })
-        : value;
-      return `${label}:\n${indent(syntaxHighlight(source, language, syntax), codeIndent)}`;
+      const source = language === "bash" && tool === "bash"
+        ? renderBashCommand(value, syntax, layout && { width: layout.width, indent: layout.indent + codeIndent }, streaming)
+        : syntaxHighlight(value, language, syntax);
+      return `${label}:\n${indent(source, codeIndent)}`;
     }
     const rendered = syntaxHighlight(serialize(value), "json", syntax);
     return rendered.includes("\n") ? `${label}:\n${indent(rendered, 2)}` : `${label}: ${rendered}`;
@@ -80,7 +82,7 @@ export function formatCall(
     title += ` ${syntax("syntaxString", display)}`;
     body = formatFields(tool, data, syntax, { omit: pathKey });
   } else {
-    body = formatArguments(tool, args, view, syntax, width === undefined ? undefined : { width, indent: 2 });
+    body = formatArguments(tool, args, view, syntax, width === undefined ? undefined : { width, indent: 2 }, partial);
   }
   return body ? `${title}${state}\n${indent(body, 2)}` : `${title}${state}`;
 }

@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { before, test } from "node:test";
 import { spawnSync } from "node:child_process";
 import { createGrepToolDefinition, createReadToolDefinition, type Theme, type ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { formatArguments, formatCall } from "../src/format.js";
 import { syntaxColors, syntaxHighlight, type Colorize } from "../src/highlight.js";
 import { InspectorView, withInspectorCall } from "../src/render.js";
-import { formatBashCommand } from "../src/shell-format.js";
+import { formatBashCommand, initializeBashFormatter } from "../src/shell-format.js";
+import { diagnosticPipeline, licenseLookup } from "./fixtures/bash-formatting.js";
+
+before(initializeBashFormatter);
 
 const plain: Colorize = (_token, value) => value;
 const theme = {
@@ -68,19 +71,15 @@ test("bash continuations preserve ANSI-C strings and escaped characters inside q
 test("bash continuations avoid complex or ambiguous shell syntax", () => {
   const suffix = " x".repeat(45);
   const cases = [
-    `printf '%s' "$(echo hello)" && echo${suffix}`,
-    `echo foo || echo${suffix}`,
-    `echo foo |& grep foo${suffix}`,
     `echo foo # comment && echo${suffix}`,
-    `echo foo\\ bar && echo${suffix}`,
     `cat <<'EOF'\nhello && world\nEOF\n${suffix}`,
     `echo "unterminated${suffix}`,
     `echo $'unterminated\\'${suffix}`,
-    `echo "escaped \\" quote"${suffix}`,
-    `echo ${"x".repeat(90)}&&echo y`,
+    `if true; then echo${suffix}; fi`,
   ];
   for (const command of cases) assert.equal(formatBashCommand(command), command);
-  assert.equal(formatBashCommand("echo short && echo done"), "echo short && echo done");
+  assert.equal(formatBashCommand("echo short"), "echo short");
+  assert.equal(formatBashCommand("echo short && echo done"), "echo short \\\n  && echo done");
 });
 
 test("formatted write lifts the path into the header and still highlights content by file type", () => {
@@ -136,7 +135,8 @@ test("long formatted lines fit a narrow terminal without ellipses", () => {
   assert.ok(lines.length > 6);
   assert.ok(lines.every((line) => visibleWidth(line) <= 16));
   assert.equal((lines.join("").match(/界/g) ?? []).length, 50);
-  assert.match(lines.join(""), /END_MARKER/);
+  assert.match(lines.join(""), /↳/);
+  assert.match(lines.map((line) => line.replace(/^\s*↳ /, "").trim()).join(""), /END_MARKER/);
   assert.doesNotMatch(lines.join(""), /\.\.\.|…/);
 });
 
@@ -169,12 +169,63 @@ test("Bash layout reserves renderer padding and measures wide characters in cell
 
 test("soft wrapping of an indivisible Bash word never orphans a synthetic backslash", () => {
   const render = withInspectorCall("bash", undefined, new InspectorView()).renderCall!;
-  // At this width, no continuation can follow this word on its last wrapped row.
   const args = { command: `echo ${"x".repeat(80)} | cat` };
-  const lines = render(args, theme, context()).render(80).map((line) => stripTerminalSequences(line).trim());
+  for (const width of [16, 80, 160]) {
+    const lines = render(args, theme, context()).render(width).map((line) => stripTerminalSequences(line).trim());
+    assert.ok(lines.every((line) => !/^(?:↳\s*)?\\$/.test(line)));
+    assert.ok(lines.slice(2).every(Boolean));
+    assert.equal((lines.join("").match(/x/g) ?? []).length, 80);
+    assert.match(lines.join(" "), /\| cat/);
+    assert.match(lines.join(" "), /↳/);
+  }
+});
+
+test("reported Bash commands get structural continuations in direct rows at multiple widths", () => {
+  const view = new InspectorView();
+  view.theme = "solarized-light";
+  const render = withInspectorCall("bash", undefined, view).renderCall!;
+  for (const [command, stage] of [[diagnosticPipeline, "| head -40;"], [licenseLookup, "| head -5"]]) {
+    const args = Object.freeze({ command });
+    const row = render(args, theme, context());
+    for (const width of [60, 80, 160]) {
+      const lines = row.render(width);
+      assert.ok(lines.every((line) => visibleWidth(line) <= width));
+      const content = lines.slice(2).map((line) => stripTerminalSequences(line).trim());
+      assert.ok(content[0].endsWith("\\"));
+      assert.ok(content.some((line) => line.startsWith(stage)));
+      assert.ok(content.some((line) => line.includes("2>&1")));
+    }
+    assert.deepEqual(JSON.parse(formatArguments("bash", args, "plain", plain)), args);
+  }
+});
+
+test("streaming Bash and line-sensitive commands get visual, not shell, continuations", () => {
+  const render = withInspectorCall("bash", undefined, new InspectorView()).renderCall!;
+  const ctx = context();
+  const command = 'printf "%s" ' + "argument ".repeat(12) + "| cat";
+  const pending = render({ command }, theme, { ...ctx, argsComplete: false, isPartial: true });
+  const lines = pending.render(160).map((line) => line.trimEnd());
+  assert.match(lines.join("\n"), /arguments streaming/);
+  assert.ok(lines.some((line) => line.includes("↳")));
   assert.ok(lines.every((line) => !line.endsWith("\\")));
-  assert.equal((lines.join("").match(/x/g) ?? []).length, 80);
-  assert.match(lines.join(" "), /\| cat/);
+  const ready = render({ command }, theme, { ...ctx, lastComponent: pending });
+  assert.match(ready.render(160).join("\n"), /\\ *\n +\| cat/);
+  const sensitive = render({ command: command.replace('"%s"', '"$LINENO"') }, theme, ctx).render(60);
+  assert.match(sensitive.join("\n"), /↳/);
+  assert.ok(sensitive.every((line) => !line.trimEnd().endsWith("\\")));
+});
+
+test("only Bash uses structural and visual argument formatting", () => {
+  const code = "word ".repeat(30) + "end";
+  for (const [tool, args] of [
+    ["write", { path: "test.py", content: code }], ["write", { path: "test.ts", content: code }],
+    ["codemode", { code }], ["powershell", { command: code }],
+  ] as const) {
+    const original = formatArguments(tool, args, "formatted", plain);
+    assert.equal(formatArguments(tool, args, "formatted", plain, { width: 20, indent: 2 }), original);
+    assert.match(original, /\n +word word word/);
+    assert.doesNotMatch(original, /↳|\\\n/);
+  }
 });
 
 test("settled replay rows don't claim their arguments are still streaming", () => {

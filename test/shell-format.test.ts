@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { test } from "node:test";
-import { formatBashCommand } from "../src/shell-format.js";
+import { before, test } from "node:test";
+import { formatBashCommand, initializeBashFormatter } from "../src/shell-format.js";
+import { diagnosticPipeline, licenseLookup } from "./fixtures/bash-formatting.js";
+
+before(initializeBashFormatter);
 
 function assertPreserved(command: string): string {
   const formatted = formatBashCommand(command);
   assert.notEqual(formatted, command);
-  assert.equal(formatted.replace(/\\\n {2}(?: {2})?/g, ""), command);
+  assert.equal(formatted.replace(/\\\n(?: {2}){0,2}/g, ""), command);
   assert.equal(spawnSync("bash", ["-n"], { input: formatted }).status, 0);
   return formatted;
 }
@@ -14,9 +17,9 @@ function assertPreserved(command: string): string {
 test("formats semicolon-separated commands, pipelines, and quoted variables", () => {
   const command = 'p="$HOME/.dotai/pi/agent/install/releases/1.7.0/node_modules/@earendil-works/pi-coding-agent"; rg -n --glob \'!*.map\' \'totalFromProvider|sumUsage|addUsage\' "$p/dist/extensions/codemode" | head -30; rg -n --glob \'!*.map\' \'executeTool:|parentToolCallId|nested tool depth\' "$p/dist/core/agent-session.js" "$p/dist/core/extensions" | head -30; npm view @earendil-works/pi-coding-agent@1.7.0 engines --json; ls -la "$HOME/.config/pi/agent/git/github.com/graelo/pi-model-discovery"';
   const formatted = assertPreserved(command);
-  assert.match(formatted, /; \\\n    rg/);
+  assert.match(formatted, /; \\\nrg/);
   assert.match(formatted, /\\\n  \| head/);
-  assert.match(formatted, /; \\\n    npm/);
+  assert.match(formatted, /; \\\nnpm/);
   for (const quoted of ['"$HOME/.dotai/pi/agent/install/releases/1.7.0/node_modules/@earendil-works/pi-coding-agent"', "'totalFromProvider|sumUsage|addUsage'", '"$p/dist/extensions/codemode"']) {
     assert.ok(formatted.includes(quoted));
   }
@@ -31,6 +34,15 @@ test("formatted pipelines and assignments have the same Bash behavior", () => {
   assert.deepEqual([display.status, display.stdout, display.stderr], [original.status, original.stdout, original.stderr]);
 });
 
+test("formatted redirects, short-circuiting, and pipeline status match Bash behavior", () => {
+  const command = 'false && printf x 2>/dev/null | wc -c; printf \'%s\\n\' \'é|not a pipe\' 2>&1 | tr a-z A-Z; printf \'right=%s\\n\' "${PIPESTATUS[1]}"';
+  const run = (input: string) => {
+    const { status, stdout, stderr } = spawnSync("bash", ["-c", input], { encoding: "utf8" });
+    return { status, stdout, stderr };
+  };
+  assert.deepEqual(run(assertPreserved(command)), run(command));
+});
+
 test("recognizes quoted simple variable names without touching quoted text", () => {
   for (const quoted of ['"$HOME/path"', '"$p/file"', '"$_private123/$OTHER"', "'$HOME | ;'", String.raw`$'a\'b;|\\c'`]) {
     const command = `printf '%s' ${quoted} ${"word ".repeat(18)}end`;
@@ -38,13 +50,21 @@ test("recognizes quoted simple variable names without touching quoted text", () 
   }
 });
 
-test("unsupported expansions, operators and malformed quoting fall back unchanged", () => {
+test("format real commands without splitting protected Bash text", () => {
+  const suffix = " word".repeat(20);
+  for (const value of ['"$(printf value)"', '"${HOME:-fallback}"', '"$?"', '"$1"',
+    '"`printf value`"', String.raw`"escaped \" quote"`, '$HOME', 'foo\\ bar', 'foo>file', '2> file']) {
+    const source = `echo ${value}${suffix}`;
+    assert.ok(assertPreserved(source).includes(value), value);
+  }
+  assert.match(assertPreserved('printf a|cat;printf b&&printf c||printf d'), /\\\n  \|cat;\\\nprintf b\\\n  &&printf c\\\n  \|\|printf d/);
+  assert.match(formatBashCommand('echo foo |& cat'), /\\\n  \|& cat/);
+});
+
+test("ambiguous, malformed, or line-sensitive layout falls back unchanged", () => {
   const suffix = " word".repeat(20);
   const cases = [
-    '"$(printf value)"', '"${HOME}"', '"${HOME:-fallback}"', '"$?"', '"$1"', '"$"',
-    '"`printf value`"', String.raw`"escaped \" quote"`, '"unterminated', "$'unterminated\\'",
-    '$HOME', 'foo\\ bar', 'foo || bar', 'foo |& bar', 'foo &&& bar', 'foo ;; bar',
-    'foo;bar', 'foo|bar', 'foo&&bar', 'foo > file', 'foo # comment', 'foo $(echo x)',
+    '"unterminated', "$'unterminated\\'", 'foo &&& bar', 'foo ;; bar', 'foo # comment',
     'foo ; | bar', 'foo | ; bar', 'foo && ; bar',
   ];
   for (const value of cases) {
@@ -62,8 +82,8 @@ test("does not insert physical lines around source-sensitive variable expansions
   const formatted = formatBashCommand(command, { width: 60, indent: 4 });
   assert.equal(formatted, command);
   assert.equal(spawnSync("bash", ["-c", formatted], { encoding: "utf8" }).stdout, "1\n");
-  for (const name of ["BASH_LINENO", "BASH_COMMAND"]) {
-    const source = `printf '%s' "$${name}"${suffix}`;
+  for (const value of ['"$BASH_LINENO"', '"$BASH_COMMAND"', '"$((LINENO+1))"', '"${arr[LINENO+1]}"']) {
+    const source = `printf '%s' ${value}${suffix}`;
     assert.equal(formatBashCommand(source), source);
   }
   assertPreserved(`printf '%s' '$LINENO' "$LINENO_SUFFIX"${suffix}`);
@@ -87,7 +107,7 @@ test("keeps operators with neighboring words even at a narrow width", () => {
   const command = `echo alpha ; printf '%s' 'a b c d e f g h' | cat && printf '%s' last`;
   const formatted = formatBashCommand(command, { width: 20, indent: 4 });
   assert.notEqual(formatted, command);
-  assert.equal(formatted.replace(/\\\n {2}(?: {2})?/g, ""), command);
+  assert.equal(formatted.replace(/\\\n(?: {2}){0,2}/g, ""), command);
   assert.match(formatted, /alpha ; \\\n/);
   assert.match(formatted, /\\\n  \| cat/);
   assert.match(formatted, /\\\n  && printf/);

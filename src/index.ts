@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionUIContext } from "@earendil-works/pi-coding
 import { CodemodeCalls, withCodemodeResult } from "./codemode.js";
 import { DEFAULT_THEME, EXTENSION_ID, loadInspectorConfig, PRESET_THEMES } from "./config.js";
 import { InspectorView, withInspectorCall } from "./render.js";
+import { clearBashAnalysisCache, initializeBashFormatter } from "./shell-format.js";
 
 function availableThemes(ui: ExtensionUIContext): string[] {
   return [...new Set([...PRESET_THEMES, ...ui.getAllThemes().map(({ name }) => name)])];
@@ -16,7 +17,7 @@ function setTheme(view: InspectorView, ui: ExtensionUIContext, name: string): bo
   return true;
 }
 
-export default function toolInspector(pi: ExtensionAPI): void {
+export default async function toolInspector(pi: ExtensionAPI): Promise<void> {
   if (typeof pi.registerToolRenderer !== "function") {
     pi.on("session_start", (_event, ctx) => {
       if (ctx.mode === "tui") ctx.ui.notify(`${EXTENSION_ID} requires Pi 1.7 or later`, "warning");
@@ -50,7 +51,10 @@ export default function toolInspector(pi: ExtensionAPI): void {
   pi.on("tool_result", (event, ctx) => { if (ctx.mode === "tui") calls.result(event); });
   pi.on("tool_execution_end", (event, ctx) => { if (ctx.mode === "tui") calls.end(event); });
   pi.on("message_end", (event, ctx) => { if (ctx.mode === "tui") calls.remember(event.message); });
-  pi.on("session_shutdown", () => { calls.clear(); });
+  pi.on("session_shutdown", () => {
+    calls.clear();
+    clearBashAnalysisCache();
+  });
 
   pi.registerCommand("tool-inspector", {
     description: "Toggle formatted/plain tool arguments, or choose a syntax theme",
@@ -82,4 +86,5 @@ export default function toolInspector(pi: ExtensionAPI): void {
       }
     },
   });
+  await initializeBashFormatter();
 }

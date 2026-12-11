@@ -2,6 +2,7 @@
 // This is saved history only: none of these tool calls execute.
 import { writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { diagnosticPipeline, licenseLookup } from "./bash-formatting.ts";
 
 const path = process.argv[2];
 if (!path) throw new Error("Usage: node test/fixtures/make-replay.mjs <output.jsonl>");
@@ -27,12 +28,14 @@ message({ role: "user", content: [text("Offline inspector replay")] });
 message({
   role: "assistant", api: "openai-completions", provider: "openai", model: "gpt-4o", usage, stopReason: "toolUse",
   content: [
-    call("b1", "bash", { command: "printf '%s\\n' 'direct-command-marker'", timeout: 0 }),
+    call("b1", "bash", { command: diagnosticPipeline, timeout: 0 }),
+    call("b2", "bash", { command: 'printf "line=%s\\n" "$LINENO" ' + 'argument '.repeat(14) + 'end' }),
     call("m1", "mcp__test__search", { q: "structured-MCP-marker", options: { limit: 6, labels: ["one", "two"] } }),
-    call("c1", "codemode", { code: 'const x = await tools.bash({ command: "echo example" });\ntext(x);' }),
+    call("c1", "codemode", { code: `const x = await tools.bash(${JSON.stringify({ command: licenseLookup })});\ntext(x);` }),
   ],
 });
 result("b1", "bash", [text("bash-output-marker")]);
+result("b2", "bash", [text("bash-output-marker")]);
 result("m1", "mcp__test__search", [text("mcp-output-marker")]);
 result("c1", "codemode", [text("Script completed\nWall time 0.1 seconds\nOutput:\n"), text("script-output-marker")], {
   details: { calls: [
@@ -40,7 +43,7 @@ result("c1", "codemode", [text("Script completed\nWall time 0.1 seconds\nOutput:
     { id: "c1/2", name: "read", status: "error", args: '{"path":"partial...', error: "missing marker" },
   ] },
   nestedCalls: { calls: [
-    { id: "c1/1", name: "bash", status: "ok", arguments: { command: "echo recorded-full-argument-marker" } },
+    { id: "c1/1", name: "bash", status: "ok", arguments: { command: licenseLookup } },
     { id: "c1/2", name: "read", status: "error", argumentsBytes: 9000 },
   ], complete: false },
 });

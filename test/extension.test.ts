@@ -20,7 +20,7 @@ test("excluded tools use native formatted views and session config replaces defa
     registerToolRenderer(value: ToolRendererResolver) { resolver = value; },
     registerCommand() {},
   } as unknown as ExtensionAPI;
-  inspector(pi);
+  await inspector(pi);
   assert.ok(resolver && sessionStart);
   const native: ToolRenderers = { renderCall: () => new Text("native view", 0, 0) };
   const theme = { fg: (_token: string, value: string) => value, bold: (value: string) => value } as Theme;
@@ -62,7 +62,7 @@ test("the session command changes visible arguments without replacing tools or P
       runCommand = handler;
     },
   } as unknown as ExtensionAPI;
-  inspector(pi);
+  await inspector(pi);
   assert.ok(resolver && runCommand);
   const render = (resolver as ToolRendererResolver)("bash", () => undefined)?.renderCall;
   assert.ok(render);

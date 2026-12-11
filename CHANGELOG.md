@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Use a WASM Bash parser to show pipeline stages and chained commands on separate lines in direct and nested codemode calls, including commands with redirects, globs, and braced expansions. When shell continuations aren't safe, long lines get indented visual wraps. Other languages and plain mode are unchanged.
+
 ## [0.3.1] - 2026-12-01
 
 ### Fixed
