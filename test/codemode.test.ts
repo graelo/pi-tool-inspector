@@ -6,6 +6,7 @@ import { CodemodeCalls, withCodemodeResult } from "../src/codemode.js";
 import { InspectorView } from "../src/render.js";
 import { initializeBashFormatter } from "../src/shell-format.js";
 import { diagnosticPipeline, licenseLookup } from "./fixtures/bash-formatting.js";
+import { ghosttyLoop, gitLoop, simpleChain } from "./fixtures/bash-loops.js";
 
 before(initializeBashFormatter);
 
@@ -221,6 +222,36 @@ test("reported Bash commands render from captured and resumed arguments but not 
   const raw = render(result, options, theme, { ...ctx, lastComponent: panel }).render(600);
   const commands = raw.map((line) => line.trim()).filter((line) => line.startsWith('"command":'));
   assert.deepEqual(commands.map((line) => JSON.parse(`{${line}}`).command), [diagnosticPipeline, licenseLookup]);
+});
+
+test("nested reported loops and command chains use the same structural layout", () => {
+  const calls = new CodemodeCalls();
+  start(calls, "cm", "codemode", {});
+  for (const [index, command] of [ghosttyLoop, gitLoop, simpleChain].entries()) {
+    start(calls, `cm/${index + 1}`, "bash", { command }, "cm");
+  }
+  const view = new InspectorView();
+  const theme = { fg: (_token: string, value: string) => value, bold: (value: string) => value } as Theme;
+  const render = withCodemodeResult({ renderResult: () => new Text("native output", 0, 0) }, calls, view).renderResult!;
+  const ctx = {
+    toolCallId: "cm", state: {}, args: {}, argsComplete: true, cwd: process.cwd(),
+    expanded: false, outputPad: 1, isError: false, isPartial: false, showImages: false,
+    lastComponent: undefined, executionStarted: true, durationMs: undefined,
+    keyText: () => "", keyHint: () => "", invalidate() {},
+  };
+  const panel = render({ content: [], details: {} }, { expanded: false, isPartial: false }, theme, ctx);
+  for (const width of [60, 80, 160]) {
+    const rows = panel.render(width);
+    assert.ok(rows.every((line) => visibleWidth(line) <= width));
+    const content = rows.map((line) => line.trim());
+    assert.equal(content.filter((line) => line === "done").length, 2);
+    assert.ok(content.includes("which node"));
+    assert.ok(content.includes("node --version"));
+  }
+  view.view = "plain";
+  const raw = render({ content: [], details: {} }, { expanded: false, isPartial: false }, theme, { ...ctx, lastComponent: panel }).render(2000);
+  const commands = raw.map((line) => line.trim()).filter((line) => line.startsWith('"command":'));
+  assert.deepEqual(commands.map((line) => JSON.parse(`{${line}}`).command), [ghosttyLoop, gitLoop, simpleChain]);
 });
 
 test("delegates script output without mutating native details or exporting live cached arguments", () => {

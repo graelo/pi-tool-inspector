@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { Node, Parser } from "web-tree-sitter";
 
-export type BashSpan = { start: number; end: number; kind: "word" | ";" | "|" | "|&" | "&&" | "||" };
+export type BashSpan = { start: number; end: number; kind: "word" | "loop-header" | "loop-done" | ";" | "|" | "|&" | "&&" | "||" };
 export interface BashAnalyzer {
   (source: string): readonly BashSpan[] | undefined;
   clearCache(): void;
@@ -13,6 +13,9 @@ const PARSE_BUDGET_MS = 15;
 const CACHE_ENTRIES = 32;
 const CONTAINERS = new Set(["program", "pipeline", "list", "redirected_statement", "variable_assignments"]);
 const SOURCE_SENSITIVE = /\b(?:LINENO|BASH_LINENO|BASH_COMMAND)\b/;
+// These builtins can change how subsequent physical lines are parsed or run
+// arbitrary code in this shell. Keep their source on its original line.
+const PARSE_SENSITIVE_COMMANDS = new Set(["alias", "unalias", "shopt", "set", "eval", "source", ".", "trap", "builtin", "command", "enable"]);
 
 function isCompleteAnsiCString(node: Node): boolean {
   // The grammar can accept an escaped final quote as a closing delimiter.
@@ -38,12 +41,33 @@ function findSpans(root: Node, source: string): BashSpan[] | undefined {
   while (pending.length) {
     const node = pending.pop()!;
     switch (node.type) {
+      case "for_statement": {
+        // Initially support only top-level `for ...; do ...; done` loops.
+        // A loop inside a list, redirect, or another compound statement needs
+        // additional precedence and indentation handling.
+        if (node.parent?.type !== "program") return undefined;
+        const children = node.children;
+        const body = children.at(-1);
+        if (children[0]?.type !== "for" || children.at(-2)?.type !== ";" || body?.type !== "do_group") return undefined;
+        const parts = body.children;
+        if (parts[0]?.type !== "do" || parts.at(-1)?.type !== "done" || parts.at(-2)?.type !== ";") return undefined;
+        spans.push({ start: node.startIndex, end: parts[0].endIndex, kind: "loop-header" });
+        pending.push(parts.at(-1)!);
+        for (let i = parts.length - 2; i > 0; i--) pending.push(parts[i]);
+        break;
+      }
+      case "done":
+        spans.push({ start: node.startIndex, end: node.endIndex, kind: "loop-done" });
+        break;
       case ";": case "|": case "|&": case "&&": case "||":
         spans.push({ start: node.startIndex, end: node.endIndex, kind: node.type });
         break;
       case "command":
         // The grammar can represent Bash's timing keyword as a command name.
-        if (node.childForFieldName("name")?.text === "time") return undefined;
+        const name = node.childForFieldName("name")?.text;
+        // Quoted, escaped, or expanded names could invoke one of the same
+        // builtins without spelling it literally in the source.
+        if (name === "time" || (name && (PARSE_SENSITIVE_COMMANDS.has(name) || /['"\\$`]/.test(name)))) return undefined;
         // Each immediate child is a complete shell word or redirect. Never
         // descend into it looking for separators, even in a substitution.
         for (const child of node.children) {
@@ -69,14 +93,15 @@ function findSpans(root: Node, source: string): BashSpan[] | undefined {
     const gap = span.start - end;
     if (gap < 0 || span.end <= span.start || span.end > source.length || /[^ ]/.test(source.slice(end, span.start))) return undefined;
     const previous = grouped.at(-1);
-    if (previous?.kind !== "word" && span.kind !== "word") return undefined;
+    const isOperator = (kind: BashSpan["kind"]) => kind === ";" || kind === "|" || kind === "|&" || kind === "&&" || kind === "||";
+    if (previous && isOperator(previous.kind) && isOperator(span.kind)) return undefined;
     // Don't add a space inside adjacent text, e.g. a word with an attached redirect.
     if (previous?.kind === "word" && span.kind === "word" && gap === 0) previous.end = span.end;
     else grouped.push(span);
     end = span.end;
   }
   const last = grouped.at(-1)?.kind;
-  return (last === "word" || last === ";") && !/[^ ]/.test(source.slice(end)) ? grouped : undefined;
+  return (last === "word" || last === "loop-done" || last === ";") && !/[^ ]/.test(source.slice(end)) ? grouped : undefined;
 }
 
 function cacheAnalysis(parser: Parser): BashAnalyzer {

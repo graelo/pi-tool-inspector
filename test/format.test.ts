@@ -8,6 +8,7 @@ import { syntaxColors, syntaxHighlight, type Colorize } from "../src/highlight.j
 import { InspectorView, withInspectorCall } from "../src/render.js";
 import { formatBashCommand, initializeBashFormatter } from "../src/shell-format.js";
 import { diagnosticPipeline, licenseLookup } from "./fixtures/bash-formatting.js";
+import { ghosttyLoop, gitLoop, simpleChain } from "./fixtures/bash-loops.js";
 
 before(initializeBashFormatter);
 
@@ -184,7 +185,7 @@ test("reported Bash commands get structural continuations in direct rows at mult
   const view = new InspectorView();
   view.theme = "solarized-light";
   const render = withInspectorCall("bash", undefined, view).renderCall!;
-  for (const [command, stage] of [[diagnosticPipeline, "| head -40;"], [licenseLookup, "| head -5"]]) {
+  for (const [command, stage] of [[diagnosticPipeline, "| head -40"], [licenseLookup, "| head -5"]]) {
     const args = Object.freeze({ command });
     const row = render(args, theme, context());
     for (const width of [60, 80, 160]) {
@@ -194,6 +195,27 @@ test("reported Bash commands get structural continuations in direct rows at mult
       assert.ok(content[0].endsWith("\\"));
       assert.ok(content.some((line) => line.startsWith(stage)));
       assert.ok(content.some((line) => line.includes("2>&1")));
+    }
+    assert.deepEqual(JSON.parse(formatArguments("bash", args, "plain", plain)), args);
+  }
+});
+
+test("reported loops and semicolon chains render structurally without changing plain arguments", () => {
+  const render = withInspectorCall("bash", undefined, new InspectorView()).renderCall!;
+  for (const command of [ghosttyLoop, gitLoop, simpleChain]) {
+    const args = Object.freeze({ command, timeout: 8 });
+    const row = render(args, theme, context());
+    for (const width of [60, 80, 160]) {
+      const lines = row.render(width);
+      assert.ok(lines.every((line) => visibleWidth(line) <= width));
+      const contents = lines.map((line) => stripTerminalSequences(line).trim());
+      if (command !== simpleChain) {
+        assert.ok(contents.includes("done"));
+        assert.ok(contents.some((line) => line.startsWith("for ")));
+      } else {
+        assert.ok(contents.includes("which node"));
+        assert.ok(contents.includes("node --version"));
+      }
     }
     assert.deepEqual(JSON.parse(formatArguments("bash", args, "plain", plain)), args);
   }

@@ -1,25 +1,47 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
+import { Language, Parser, type Node } from "web-tree-sitter";
 import { formatBashCommand, initializeBashFormatter } from "../src/shell-format.js";
 import { diagnosticPipeline, licenseLookup } from "./fixtures/bash-formatting.js";
+import { ghosttyLoop, gitLoop, simpleChain } from "./fixtures/bash-loops.js";
 
-before(initializeBashFormatter);
+let parser: Parser;
+before(async () => {
+  await initializeBashFormatter();
+  await Parser.init();
+  parser = new Parser();
+  parser.setLanguage(await Language.load(await readFile(new URL("../src/vendor/tree-sitter-bash.wasm", import.meta.url))));
+});
+
+// Compare syntax and leaf text while ignoring only command-separator tokens.
+// This also verifies that quoted words and redirects survive the layout.
+function syntaxShape(source: string): unknown {
+  const tree = parser.parse(source)!;
+  try {
+    function shape(node: Node): unknown {
+      const children = node.children.filter((child) => child.type !== ";");
+      return children.length ? [node.type, children.map(shape)] : [node.type, node.text];
+    }
+    return shape(tree.rootNode);
+  } finally { tree.delete(); }
+}
 
 function assertPreserved(command: string): string {
   const formatted = formatBashCommand(command);
   assert.notEqual(formatted, command);
-  assert.equal(formatted.replace(/\\\n(?: {2}){0,2}/g, ""), command);
   assert.equal(spawnSync("bash", ["-n"], { input: formatted }).status, 0);
+  assert.deepEqual(syntaxShape(formatted), syntaxShape(command));
   return formatted;
 }
 
 test("formats semicolon-separated commands, pipelines, and quoted variables", () => {
   const command = 'p="$HOME/.dotai/pi/agent/install/releases/1.7.0/node_modules/@earendil-works/pi-coding-agent"; rg -n --glob \'!*.map\' \'totalFromProvider|sumUsage|addUsage\' "$p/dist/extensions/codemode" | head -30; rg -n --glob \'!*.map\' \'executeTool:|parentToolCallId|nested tool depth\' "$p/dist/core/agent-session.js" "$p/dist/core/extensions" | head -30; npm view @earendil-works/pi-coding-agent@1.7.0 engines --json; ls -la "$HOME/.config/pi/agent/git/github.com/graelo/pi-model-discovery"';
   const formatted = assertPreserved(command);
-  assert.match(formatted, /; \\\nrg/);
+  assert.match(formatted, /\nrg/);
   assert.match(formatted, /\\\n  \| head/);
-  assert.match(formatted, /; \\\nnpm/);
+  assert.match(formatted, /\nnpm/);
   for (const quoted of ['"$HOME/.dotai/pi/agent/install/releases/1.7.0/node_modules/@earendil-works/pi-coding-agent"', "'totalFromProvider|sumUsage|addUsage'", '"$p/dist/extensions/codemode"']) {
     assert.ok(formatted.includes(quoted));
   }
@@ -57,7 +79,7 @@ test("format real commands without splitting protected Bash text", () => {
     const source = `echo ${value}${suffix}`;
     assert.ok(assertPreserved(source).includes(value), value);
   }
-  assert.match(assertPreserved('printf a|cat;printf b&&printf c||printf d'), /\\\n  \|cat;\\\nprintf b\\\n  &&printf c\\\n  \|\|printf d/);
+  assert.match(assertPreserved('printf a|cat;printf b&&printf c||printf d'), /\\\n  \|cat\nprintf b\\\n  &&printf c\\\n  \|\|printf d/);
   assert.match(formatBashCommand('echo foo |& cat'), /\\\n  \|& cat/);
 });
 
@@ -89,11 +111,11 @@ test("does not insert physical lines around source-sensitive variable expansions
   assertPreserved(`printf '%s' '$LINENO' "$LINENO_SUFFIX"${suffix}`);
 });
 
-test("compound commands fall back even after a separator, but keyword arguments still wrap", () => {
+test("unsupported compound commands fall back, but keyword arguments still wrap", () => {
   const text = "long argument ".repeat(7).trimEnd();
   for (const command of [
     `if true; then printf '%s' '${text}'; fi`,
-    `:; for i in '${text}'; do printf '%s' "$i"; done`,
+    `:; for i in '${text}'; do if true; then printf '%s' "$i"; fi; done`,
     `true && while false; do printf '%s' '${text}'; done`,
     `: | time printf '%s' '${text}'`,
   ]) {
@@ -107,10 +129,61 @@ test("keeps operators with neighboring words even at a narrow width", () => {
   const command = `echo alpha ; printf '%s' 'a b c d e f g h' | cat && printf '%s' last`;
   const formatted = formatBashCommand(command, { width: 20, indent: 4 });
   assert.notEqual(formatted, command);
-  assert.equal(formatted.replace(/\\\n(?: {2}){0,2}/g, ""), command);
-  assert.match(formatted, /alpha ; \\\n/);
+  assert.equal(spawnSync("bash", ["-n"], { input: formatted }).status, 0);
+  assert.match(formatted, /alpha\nprintf/);
   assert.match(formatted, /\\\n  \| cat/);
   assert.match(formatted, /\\\n  && printf/);
+});
+
+test("formats the reported loops and simple chain at shell boundaries", () => {
+  assert.equal(formatBashCommand(simpleChain), [
+    "test -d node_modules \\", "  && echo 'dependencies installed' \\",
+    "  || echo 'dependencies missing'", "git status --short", "which node", "node --version",
+  ].join("\n"));
+  for (const command of [ghosttyLoop, gitLoop]) {
+    for (const width of [60, 80, 160]) {
+      const formatted = formatBashCommand(command, { width, indent: 4 });
+      assert.match(formatted, /^for .*; do\n  /);
+      assert.match(formatted, /\ndone\n/);
+      assert.doesNotMatch(formatted, /; \\\n/);
+      assert.equal(spawnSync("bash", ["-n"], { input: formatted }).status, 0);
+      assert.deepEqual(syntaxShape(formatted), syntaxShape(command));
+    }
+  }
+  assert.match(formatBashCommand(ghosttyLoop), /\ndone\necho ====/);
+  assert.match(formatBashCommand(gitLoop), /\ndone\nls -la/);
+});
+
+test("formatted loops preserve output, status, quoting, and control flow", () => {
+  const commands = [
+    `for i in 'a b' c; do printf '<%s>\\n' "$i"; false || printf ok; done; printf 'after=%s\\n' "$?"`,
+    `for i in 1 2; do value="$i"; printf '%s\\n' "$value" | tr 12 ab; printf 'pipe=%s\\n' "${"${PIPESTATUS[0]}"}"; done; false`,
+    `printf 'before\\n'; for i in x y; do printf '%s' "$i"; done; printf 'after\\n'`,
+  ];
+  const run = (input: string) => {
+    const { status, stdout, stderr } = spawnSync("bash", ["--noprofile", "--norc", "-c", input], { encoding: "utf8" });
+    return { status, stdout, stderr };
+  };
+  for (const command of commands) {
+    const formatted = formatBashCommand(command, { width: 50, indent: 4 });
+    assert.notEqual(formatted, command);
+    assert.equal(spawnSync("bash", ["-n"], { input: formatted }).status, 0);
+    assert.deepEqual(run(formatted), run(command));
+  }
+});
+
+test("parse-sensitive and unsupported loop forms retain their original source", () => {
+  for (const command of [
+    `alias x='echo yes'; x`, `shopt -s expand_aliases; echo ok`, `eval 'echo ok'; echo done`,
+    `"alias" x='echo yes'; x`, `$builtin x='echo yes'; x`, `\\alias x='echo yes'; x`,
+    `trap 'echo "$LINENO"' DEBUG; echo ok`, `source /dev/null; echo done`,
+    `for i in a b; do echo "$LINENO"; done; echo after`,
+    `for i in a b; do for j in c d; do echo "$j"; done; done`,
+    `for i in a b; do echo "$i"; done >output`,
+    `for i in a b; do echo "$i"; done && echo after`,
+    `for i in a b; do echo "$i"; done # comment`,
+    `for i in a b; do echo "$i"; done\necho after`,
+  ]) assert.equal(formatBashCommand(command), command, command);
 });
 
 test("quoted operators are not parsed as command separators", () => {

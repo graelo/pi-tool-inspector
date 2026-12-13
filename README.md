@@ -7,13 +7,16 @@ calls and leaves Pi's compact rendering in place where it's already readable.
   default, including inline read ranges. Other calls show their arguments in
   order: shell commands, codemode JavaScript, and write content are highlighted
   as source, and other values use highlighted JSON. `write` shows its path in
-  the header above the content. Bash pipelines and command chains get a line
-  per stage, and long argument lists wrap at word boundaries where possible.
-  The layout targets 80 columns or the narrower viewport. A `\` indicates a
-  shell continuation; an indented `↳` indicates a visual wrap. The latter is
-  used for overlong words and for wrapping where continuations aren't safe,
-  such as incomplete input or commands using `$LINENO`. Existing line breaks
-  are preserved. Plain mode shows the original arguments.
+  the header above the content. Supported Bash command chains and top-level
+  `for` loops get structural line breaks and indentation; pipelines and long
+  argument lists wrap where possible. Command-separating semicolons may be
+  displayed as newlines. The layout targets 80 columns or the narrower viewport.
+  A `\` indicates a shell continuation; an indented `↳` indicates a visual
+  wrap. Unsupported or incomplete syntax, parse-sensitive builtins, and commands
+  using `$LINENO` fall back to visual wrapping. Existing line breaks are
+  preserved. Formatted output is a display representation, not a guarantee of
+  equivalent execution in every shell environment; plain mode shows the
+  original arguments.
 - **Codemode:** the script and the calls it actually made are shown separately.
   Nested arguments and status are matched by call ID, including parallel
   calls. Captured Bash commands use the same layout as direct Bash calls;

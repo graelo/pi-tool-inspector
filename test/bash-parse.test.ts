@@ -25,6 +25,18 @@ test("finds screenshot command separators and keeps shell words and redirects in
   }
 });
 
+test("identifies a loop header, body boundaries, and following commands", async () => {
+  const analyze = await analyzer;
+  assert.ok(analyze);
+  const source = `for i in 'é; x' b; do printf '%s' "$i" | cat; done; echo after`;
+  const spans = analyze(source);
+  assert.deepEqual(spans?.map(({ kind, start, end }) => [kind, source.slice(start, end)]), [
+    ["loop-header", "for i in 'é; x' b; do"], ["word", "printf"], ["word", "'%s'"],
+    ["word", '"$i"'], ["|", "|"], ["word", "cat"], [";", ";"],
+    ["loop-done", "done"], [";", ";"], ["word", "echo"], ["word", "after"],
+  ]);
+});
+
 test("uses source offsets even after Unicode and ignores quoted fake separators", async () => {
   const analyze = await analyzer;
   assert.ok(analyze);
