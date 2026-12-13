@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-13
+
 ### Changed
 
 - Display supported top-level Bash `for` loops with indented bodies and replace command-separating semicolons with line breaks. Unsupported and source-sensitive inputs retain the visual-wrap fallback; tool arguments and plain mode remain unchanged.
