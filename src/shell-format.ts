@@ -35,28 +35,38 @@ export function formatBashCommand(command: string, layout?: ShellLayout): string
   let line = "";
   let column = 0;
   let previousEnd = 0;
-  let afterSemicolon = false;
+  let depth = 0;
+  let newLine = false;
   for (let i = 0; i < spans.length; i++) {
-    const start = spans[i].start;
-    const leadingOperator = spans[i].kind !== "word";
-    // Keep an operator with the first word of its command, and a semicolon
-    // with the preceding word (without changing the original operator text).
+    const span = spans[i];
+    if (span.kind === ";" && i < spans.length - 1) {
+      // The unescaped newline replaces this command separator. The header's
+      // semicolon is part of the loop-header span and remains intact.
+      lines.push(line);
+      line = "";
+      column = 0;
+      previousEnd = span.end;
+      newLine = true;
+      continue;
+    }
+    if (span.kind === "loop-done") depth = 0;
+    const leadingOperator = span.kind === "|" || span.kind === "|&" || span.kind === "&&" || span.kind === "||";
+    // Keep a leading operator with the first word of its command.
     if (leadingOperator) i++;
-    const endsWithSemicolon = spans[i + 1]?.kind === ";";
-    if (endsWithSemicolon) i++;
-
     const end = spans[i].end;
-    const part = command.slice(start, end);
-    const gap = command.slice(previousEnd, start);
+    const part = command.slice(span.start, end);
+    const gap = command.slice(previousEnd, span.start);
     const columns = displayWidth(part);
     const next = spans[i + 1];
     const suffix = next ? next.start - end + 1 : command.length - end;
-    if (previousEnd && (leadingOperator || afterSemicolon || column + gap.length + columns + suffix > target)) {
+    if (newLine) {
+      column = depth * 2;
+      line = " ".repeat(column);
+      newLine = false;
+    } else if (previousEnd && (leadingOperator || column + gap.length + columns + suffix > target)) {
       lines.push(`${line}${gap}\\`);
-      // A detached semicolon may be followed directly by the next word. It
-      // already delimits that word, so the new command needs no indentation.
       const room = available - columns - suffix;
-      column = afterSemicolon ? 0 : leadingOperator || (room >= 2 && room < 4) ? 2 : 4;
+      column = depth * 2 + (leadingOperator || (room >= 2 && room < 4) ? 2 : 4);
       line = " ".repeat(column);
     } else {
       line += gap;
@@ -65,7 +75,13 @@ export function formatBashCommand(command: string, layout?: ShellLayout): string
     line += part;
     column += columns;
     previousEnd = end;
-    afterSemicolon = endsWithSemicolon;
+    if (span.kind === "loop-header") {
+      lines.push(line);
+      line = "";
+      column = 0;
+      depth = 1;
+      newLine = true;
+    }
   }
   lines.push(line + command.slice(previousEnd));
   return lines.join("\n");

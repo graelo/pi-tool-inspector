@@ -1,0 +1,6 @@
+// Screenshot reproductions are test data only; never execute these commands.
+export const ghosttyLoop = `for d in 67 78; do echo "== dir $d"; ls /Applications/Ghostty.app/Contents/Resources/terminfo/$d 2>/dev/null | head; done; echo ====; TERMINFO=/Applications/Ghostty.app/Contents/Resources/terminfo infocmp -1x xterm-ghostty 2>/dev/null | grep -i 'spb\\|progress'; echo "exit=$?"; echo ====; infocmp -1x xterm-ghostty 2>/dev/null | grep -i spb; echo "system infocmp exit=$?"; echo ====; echo "TERMINFO=$TERMINFO TERMINFO_DIRS=$TERMINFO_DIRS"; toe -a 2>/dev/null | grep -i ghostty | head`;
+
+export const gitLoop = `for name in pi-agent-switch pi-template-args; do root="$HOME/Travail/gitea/pi-extensions/$name"; printf '\\n%s (connectivity only):\\n' "$name"; GIT_NO_LAZY_FETCH=1 git --no-optional-locks -C "$root" fsck --full --connectivity-only --dangling --no-progress; printf 'exit=%s\\n' "$?"; printf '%s (full):\\n' "$name"; GIT_NO_LAZY_FETCH=1 git --no-optional-locks -C "$root" fsck --full --dangling --no-progress; printf 'exit=%s\\n' "$?"; done; ls -la "$HOME/Travail/gitea/tools/repo-radar"`;
+
+export const simpleChain = `test -d node_modules && echo 'dependencies installed' || echo 'dependencies missing'; git status --short; which node; node --version`;
