@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-15
+
+### Changed
+
+- Bump @earendil-works/pi-coding-agent and pi-tui dev dependencies to ^1.10.0, resolving critical cross-spawn and high minimatch audit findings in the dev environment.
+
 ## [0.5.0] - 2026-12-13
 
 ### Changed
